@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Kora</string>
+    <string name="accessibility_service_label">Kora Screen Control</string>
+    <string name="accessibility_service_description">Lets Kora read on-screen controls, tap, scroll, type, and perform gestures when you ask during a live voice session.</string>
+</resources>
