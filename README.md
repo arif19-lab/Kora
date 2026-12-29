@@ -41,6 +41,12 @@
 - **Proactive Notification Watcher (`KoraNoticeListener`, `KoraProactiveNotifier`):** 48-hour rolling local notification inbox with urgent alert filtering powered by `gemini-decision-2`.
 - **Clean Composer & Activity View:** Compact collapsible **`Worked >>`** panel with monospace tool cards (`OK` / `FAIL` badges) and reasoning blockquotes; `+` bottom sheet with **Camera**, **Photos** (recent thumbnails & Android All/Limited media access), **Files**, **Clipboard**, **Switch model** (live in-sheet model picker with search & Free filter), **Thinking level** (`Off` / `Low` / `Medium` / `High`), and **Device files**; bordered horizontal attachment preview strip (up to 80% screen width).
 
+### Built-in Toolset (20+ Actions)
+- **Lock / Unlock Control:** `device_lock_state`, `unlock_device` (with optional `auto_relock`), `lock_device`
+- **Screen & UI Automation:** `screen_look`, `press`, `press_sequence`, `tap_at`, `type_text`, `scroll`, `swipe`, `wait_for_element`, `system_action` (`back` / `home` / `recents`)
+- **App Management:** `open_app`, `close_app`, `list_apps`, `app_details`
+- **Device & Notifications:** `device_control` (volume, brightness, Wi-Fi, Bluetooth, DND, settings), `device_status`, `read_notifications`
+
 ---
 
 ## Requirements
