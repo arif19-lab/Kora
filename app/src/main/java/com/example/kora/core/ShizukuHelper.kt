@@ -42,7 +42,7 @@ data class ShizukuStatus(
 }
 
 /**
- * Pure official Shizuku API + UserService shell executor matching Mika's ShizukuController.
+ * Pure official Shizuku API + UserService shell executor ShizukuController.
  * Grants WRITE_SECURE_SETTINGS, battery whitelist, and restarts Accessibility without a PC.
  */
 object ShizukuHelper {

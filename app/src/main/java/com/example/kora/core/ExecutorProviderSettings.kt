@@ -523,7 +523,7 @@ object ExecutorProviderSettings {
     )
 
     /**
-     * Mika-style single chat turn: returns either a tool call to execute OR a plain assistant reply.
+     * Clean single chat turn: returns either a tool call to execute OR a plain assistant reply.
      * Custom providers respect 429/402 cooldown; built-in Gemini bypasses custom-provider cooldown.
      */
     suspend fun nextChatTurn(
@@ -802,7 +802,7 @@ object ExecutorProviderSettings {
     }
 
     /**
-     * Proper Mika-style multi-turn OpenAI tool-calling request.
+     * Proper Clean multi-turn OpenAI tool-calling request.
      * Sends the real conversation history (system + user + assistant(tool_calls) + tool results)
      * so strong models like nemotron/llama/gpt never lose track or loop.
      */
@@ -1001,7 +1001,7 @@ object ExecutorProviderSettings {
         }
     }
 
-    /** OpenAI-compatible function-calling schema so toolcall-only models work natively like Mika. */
+    /** OpenAI-compatible function-calling schema so toolcall-only models work natively . */
     fun executorToolsSchema(): JsonArray {
         fun fn(name: String, desc: String, props: Map<String, String>, required: List<String> = emptyList()) = buildJsonObject {
             put("type", "function")

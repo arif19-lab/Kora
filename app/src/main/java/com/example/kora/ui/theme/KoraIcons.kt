@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-/** Exact thin rounded-stroke vector icons matching Mika (24x24 viewBox, 22dp, 1.7f stroke). */
+/** Exact thin rounded-stroke vector icons consistent (24x24 viewBox, 22dp, 1.7f stroke). */
 object KoraIcons {
     private val IconSize = 22.dp
     private const val STROKE = 1.7f

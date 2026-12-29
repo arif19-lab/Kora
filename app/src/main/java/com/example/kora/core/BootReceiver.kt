@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Restores Accessibility, Wireless Debugging (`adb_wifi_enabled`), and Shizuku binding
- * automatically after device reboot or app update — matching Mika's BootRestoreHandler pattern.
+ * automatically after device reboot or app update — BootRestoreHandler pattern.
  * Runs strictly on ACTION_BOOT_COMPLETED (post-unlock) so SharedPreferences never crash on Direct Boot.
  */
 class BootReceiver : BroadcastReceiver() {

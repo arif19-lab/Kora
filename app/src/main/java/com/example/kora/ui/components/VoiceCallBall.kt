@@ -23,7 +23,7 @@ import kotlin.math.sqrt
 
 enum class VoiceCallShape { Web, Globe, Wave, Orbits }
 
-/** Exact Mika 3D Fibonacci dot sphere with Web / Globe / Wave / Orbits morphing shapes. */
+/** Exact Kora 3D Fibonacci dot sphere with Web / Globe / Wave / Orbits morphing shapes. */
 @Composable
 fun VoiceCallBall(
     shape: VoiceCallShape,

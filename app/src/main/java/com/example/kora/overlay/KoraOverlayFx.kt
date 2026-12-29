@@ -26,7 +26,7 @@ import android.view.animation.PathInterpolator
 import com.example.kora.R
 
 /**
- * Exact Hover/Mika-grade non-blocking visual FX:
+ * Exact Hover/Clean non-blocking visual FX:
  *  - Full-screen outer-edge sky-cyan glow + 3-stop ice-blue laser band (650ms)
  *  - Single expanding ripple ring + amber filled/stroked reticle + colored label pill (800ms)
  *  - Coral red alert pill for confirmations (1200ms)

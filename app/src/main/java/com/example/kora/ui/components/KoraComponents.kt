@@ -40,7 +40,7 @@ import com.example.kora.ui.theme.LocalKoraColors
 
 enum class ValueTone { Plain, Ok, Warn, Bad, Link }
 
-/** Exact Mika plain-list PageScaffold: centered title, thin back chevron, pure black/light-grey bg. */
+/** Exact Kora plain-list PageScaffold: centered title, thin back chevron, pure black/light-grey bg. */
 @Composable
 fun PageScaffold(
     title: String,
@@ -104,7 +104,7 @@ fun GroupLabel(text: String) {
     )
 }
 
-/** Exact Mika GroupCard with optional subtle footer note inside the bottom of the card. */
+/** Exact Kora GroupCard with optional subtle footer note inside the bottom of the card. */
 @Composable
 fun GroupCard(
     note: String? = null,
@@ -134,7 +134,7 @@ fun GroupCard(
     }
 }
 
-/** Exact Mika bare-icon ListRow (no square box behind icon in plain list screens). */
+/** Exact Kora bare-icon ListRow (no square box behind icon in plain list screens). */
 @Composable
 fun ListRow(
     icon: ImageVector,
@@ -217,7 +217,7 @@ fun ListRow(
     }
 }
 
-/** Exact Mika SegmentedControl pill used in Phone control -> Shell transport. */
+/** Exact Kora SegmentedControl pill used in Phone control -> Shell transport. */
 @Composable
 fun SegmentedControl(
     options: List<String>,

@@ -61,7 +61,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * UI Component for Device Access & Lockscreen Credentials Settings.
- * Styled to match Kora's native Settings design system (GroupLabel, GroupCard, ListRow, MikaStyleSwitch).
+ * Styled to match Kora's native Settings design system (GroupLabel, GroupCard, ListRow, KoraStyleSwitch).
  */
 @Composable
 fun DeviceAccessSection(settings: DeviceAccessSettings, localTasks: Boolean = false) {
@@ -132,7 +132,7 @@ fun DeviceAccessSection(settings: DeviceAccessSettings, localTasks: Boolean = fa
                 }
             },
         ) {
-            MikaStyleSwitch(
+            KoraStyleSwitch(
                 checked = unlockEnabled,
                 onCheckedChange = { on ->
                     if (!busy) {

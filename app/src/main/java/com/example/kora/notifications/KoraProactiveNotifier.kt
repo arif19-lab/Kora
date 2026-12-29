@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Mika-style Proactive urgent notification watcher powered strictly by gemini-decision-2.
+ * Clean Proactive urgent notification watcher powered strictly by gemini-decision-2.
  * When enabled in Settings > Notifications (48h), judges incoming non-ongoing notifications
  * and posts a high-priority Kora Proactive Alert for OTPs, bank/security alerts, missed calls,
  * or urgent personal messages — with per-app cooldown so it never spams.

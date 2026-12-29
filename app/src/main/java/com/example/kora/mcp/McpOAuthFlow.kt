@@ -26,7 +26,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * Lightweight MCP OAuth 2.1 + PKCE flow (ported from Mika's `McpOAuth.kt`):
+ * Lightweight MCP OAuth 2.1 + PKCE flow (`McpOAuth.kt`):
  * Discovers authorization server metadata (RFC 9728 / RFC 8414), performs dynamic client
  * registration (RFC 7591), opens the system browser, catches the loopback callback,
  * and exchanges the authorization code for an access token.

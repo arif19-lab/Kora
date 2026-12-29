@@ -213,7 +213,7 @@ fun HomeScreen(
                 }
             }
 
-            // Exact Mika transform: translationX + scaleY only (0.96), 32dp corner radius, 16dp shadow, 1dp dark edge
+            // Exact Kora transform: translationX + scaleY only (0.96), 32dp corner radius, 16dp shadow, 1dp dark edge
             val cardShape = RoundedCornerShape((32f * progress).dp)
             Box(
                 modifier = Modifier
@@ -244,7 +244,7 @@ fun HomeScreen(
             Column(
                 modifier = Modifier.fillMaxSize(),
             ) {
-                // Exact Mika 3-pill floating glass header: [Menu + New]  [Kora]  [Handset + Horizontal More]
+                // Exact Kora 3-pill floating glass header: [Menu + New]  [Kora]  [Handset + Horizontal More]
                 val glassBg = if (chatColors.isDark) Color(0xFF1A1A1D) else Color(0xFFFFFFFF)
                 val glassEdge = if (chatColors.isDark) Color(0x18FFFFFF) else Color(0x12000000)
                 val topBoxShape = RoundedCornerShape(16.dp)
@@ -341,7 +341,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Body: exact Mika centered greeting + value line + single linked pill
+                // Body: exact Kora centered greeting + value line + single linked pill
                 if (transcript.isEmpty()) {
                     val greeting = remember {
                         when (LocalTime.now().hour) {
@@ -939,7 +939,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Exact Mika 2-row composer: Row 1 text input, Row 2 [+] ... [Mic] [Send ↑]
+                // Exact Kora 2-row composer: Row 1 text input, Row 2 [+] ... [Mic] [Send ↑]
                 val composerShape = RoundedCornerShape(24.dp)
                 val canSend = draft.isNotBlank() || pendingAttachments.isNotEmpty()
                 Column(

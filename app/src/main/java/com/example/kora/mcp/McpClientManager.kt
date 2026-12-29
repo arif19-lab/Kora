@@ -25,7 +25,7 @@ import java.net.URL
 import java.util.UUID
 
 /**
- * MCP Client manager (inspired by Mika's mcp/ui + core/cap/mcp):
+ * MCP Client manager (mcp/ui + core/cap/mcp):
  * Connects Kora to external HTTP / Streamable-HTTP MCP servers, discovers tools via
  * JSON-RPC 2.0 (`initialize` -> `tools/list`), and routes `mcp__*` tool calls from HomeChatSession.
  */

@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Continuous background wake-word service (ported cleanly from Mika's WakeWordService).
+ * Continuous background wake-word service (WakeWordService).
  * Releases the mic while Kora's voice call is live and automatically re-arms after it ends.
  */
 class WakeWordService : Service() {

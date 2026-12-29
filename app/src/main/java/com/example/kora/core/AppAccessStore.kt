@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Per-app permission policy modeled after Mika's App Access.
+ * Per-app permission policy App Access.
  * Default is empty blocklist (all apps allowed); toggling an app off blocks
  * open_app, close_app, read_notifications, and app_details for that package.
  */

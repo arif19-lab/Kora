@@ -39,7 +39,7 @@ data class RecoveryState(
 )
 
 /**
- * Direct port of Mika's BuiltinShellRecovery.restartDirectly() + RecoverySettings.
+ * BuiltinShellRecovery.restartDirectly() + RecoverySettings.
  * When WRITE_SECURE_SETTINGS is granted, Kora can automatically re-enable/rebind
  * KoraAccessibilityService whenever Android/ColorOS unbinds it after updates or force-stop.
  */
@@ -141,7 +141,7 @@ object RecoveryManager {
         _state.value = _state.value.copy(shellTransport = transport)
     }
 
-    /** Exact port of Mika's restartDirectly(): add if missing, or toggle off->on if EnabledNotRunning. */
+    /** restartDirectly(): add if missing, or toggle off->on if EnabledNotRunning. */
     suspend fun repairAccessibility(context: Context, gapMs: Long = 280L): Result<Unit> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (repairing || now - lastAttemptMs < 3_000L) {

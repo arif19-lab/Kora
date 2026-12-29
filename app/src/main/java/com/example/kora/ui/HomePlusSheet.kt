@@ -223,7 +223,7 @@ private fun uriToAttachment(context: Context, uri: Uri): HomeChatSession.ChatAtt
 }
 
 /**
- * Exact Mika "+" bottom sheet matching the live screenshot:
+ * Exact Kora "+" bottom sheet matching the live screenshot:
  * - Pure dark #0A0A0B sheet, #171719 RoundedCornerShape(22.dp) cards
  * - Card 1: Camera, Photos, Files, Clipboard + 4 recent photo thumbnails w/ circle badge + "More" tile
  * - Card 2: Switch model (live provider list), Thinking level, Device files
@@ -341,7 +341,7 @@ internal fun HomePlusSheet(
             when (view) {
                 PlusSheetView.Main -> {
                     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                        // Card 1: exact Mika 4-button row + recent photos thumbnail strip + "More" tile
+                        // Card 1: exact Kora 4-button row + recent photos thumbnail strip + "More" tile
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -430,7 +430,7 @@ internal fun HomePlusSheet(
 
                         Spacer(Modifier.height(12.dp))
 
-                        // Card 2: Switch model, Thinking level, Device files (exact Mika list card)
+                        // Card 2: Switch model, Thinking level, Device files (exact Kora list card)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -712,7 +712,7 @@ private fun RecentThumbCell(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        // Top-right circular selection badge (exact Mika style)
+        // Top-right circular selection badge (exact Kora style)
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)

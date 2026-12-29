@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.example.kora.ui.theme.KoraIcons
 import com.example.kora.ui.theme.KoraUi
 
-/** Mika-style green return banner shown above other screens while a live voice call is active. */
+/** Clean green return banner shown above other screens while a live voice call is active. */
 @Composable
 fun ActiveCallBar(
     statusText: String,

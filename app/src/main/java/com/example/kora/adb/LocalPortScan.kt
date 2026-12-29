@@ -1,4 +1,4 @@
-﻿package com.example.kora.adb
+package com.example.kora.adb
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 /** è¿žæŽ¥ç«¯å£çš„ä¸€ä¸ªå€™é€‰:æœ¬æœºçš„å“ªä¸ªåœ°å€ã€å“ªä¸ªç«¯å£ã€‚ */
 data class AdbEndpoint(val host: String, val port: Int)
 
-/** Mika è‡ªå·±åœ¨æœ¬æœºå¼€ç€çš„ç›‘å¬ç«¯å£(å¦‚ç™»å½•å›žè°ƒ):æ‰«ç«¯å£æ—¶è·³è¿‡,å…å¾—è¿žåˆ°è‡ªå·±ã€‚ */
+/** Kora è‡ªå·±åœ¨æœ¬æœºå¼€ç€çš„ç›‘å¬ç«¯å£(å¦‚ç™»å½•å›žè°ƒ):æ‰«ç«¯å£æ—¶è·³è¿‡,å…å¾—è¿žåˆ°è‡ªå·±ã€‚ */
 object OwnListeningPorts {
     private val ports = ConcurrentHashMap.newKeySet<Int>()
     fun add(port: Int) { ports += port }

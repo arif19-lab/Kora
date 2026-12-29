@@ -15,7 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * Two-Brain Task Executor (Mika-style multi-turn tool-calling loop):
+ * Two-Brain Task Executor (Clean multi-turn tool-calling loop):
  * - When a custom OpenAI-compatible provider is active, maintains real `system` + `user` +
  *   `assistant(tool_calls)` + `tool(result)` conversation history so reasoning/coding models
  *   never lose track of completed steps or loop.
@@ -100,7 +100,7 @@ object TaskExecutor {
         var doneRejections = 0
         var lastSnap = runtime.capture(service)
 
-        // Real multi-turn conversation history for OpenAI-compatible providers (just like Mika).
+        // Real multi-turn conversation history for OpenAI-compatible providers (for quick access).
         val conversation = mutableListOf<JsonElement>(
             buildJsonObject {
                 put("role", "system")

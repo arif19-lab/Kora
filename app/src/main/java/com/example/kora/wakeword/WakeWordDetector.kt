@@ -12,7 +12,7 @@ import kotlin.math.min
 import kotlin.random.Random
 
 /**
- * Port of Mika's openWakeWord ONNX streaming pipeline:
+ * openWakeWord ONNX streaming pipeline:
  * raw 16kHz PCM -> melspectrogram.onnx -> embedding_model.onnx -> hey_kora.onnx + hey_jarvis_v0.1.onnx -> wake score (0..1).
  */
 class WakeWordDetector(

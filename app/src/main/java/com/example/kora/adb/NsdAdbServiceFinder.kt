@@ -8,7 +8,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
 import java.net.NetworkInterface
 
-/** Direct port of Mika's NsdAdbServiceFinder: discovers local adbd pairing/connect ports via mDNS. */
+/** NsdAdbServiceFinder: discovers local adbd pairing/connect ports via mDNS. */
 class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
     private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
 

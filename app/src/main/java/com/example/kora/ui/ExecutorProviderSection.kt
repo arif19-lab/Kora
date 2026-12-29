@@ -626,7 +626,7 @@ fun ProviderSettingsScreen(onBack: () -> Unit) {
                 first = true,
                 onClick = { ExecutorProviderSettings.setAllowExecutor(ctx, !cfg.allowExecutor) },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = cfg.allowExecutor,
                     onCheckedChange = { ExecutorProviderSettings.setAllowExecutor(ctx, it) },
                 )
@@ -637,7 +637,7 @@ fun ProviderSettingsScreen(onBack: () -> Unit) {
                 subtitle = "Fast 4-fact screen analyzer & label resolver",
                 onClick = { ExecutorProviderSettings.setAllowDecision2(ctx, !cfg.allowDecision2) },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = cfg.allowDecision2,
                     onCheckedChange = { ExecutorProviderSettings.setAllowDecision2(ctx, it) },
                 )

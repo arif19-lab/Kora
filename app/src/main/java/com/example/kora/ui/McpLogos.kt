@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * Brand logo loader ported from Mika's `McpLogos.kt`.
+ * Brand logo loader `McpLogos.kt`.
  * Parses `assets/mcp/mcp-logos.json` lazily into native Compose `ImageVector` icons
  * with official brand colors and light contrast tiles (no image libraries required).
  */

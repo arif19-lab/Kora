@@ -25,7 +25,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Real-time NotificationListenerService + 48-hour local rolling inbox (modeled after Mika).
+ * Real-time NotificationListenerService + 48-hour local rolling inbox (built-in).
  * Captures full message text (EXTRA_TITLE, EXTRA_TEXT, EXTRA_BIG_TEXT, EXTRA_TEXT_LINES, EXTRA_MESSAGES)
  * from every allowed app so Kora can read & summarize messages even after notifications are dismissed.
  * Only notifications with real content (per NoticeFilter) are spoken; progress/loading/promo noise is ignored.

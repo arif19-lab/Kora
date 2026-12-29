@@ -249,7 +249,7 @@ fun FreeTtsAppsScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        MikaStyleSwitch(
+                        KoraStyleSwitch(
                             checked = on,
                             onCheckedChange = { next ->
                                 if (!isBlocked) KoraProactiveNotifier.setSpeakApp(ctx, app.packageName, next)

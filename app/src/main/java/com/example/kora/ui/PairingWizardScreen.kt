@@ -35,7 +35,7 @@ import com.example.kora.ui.components.ValueTone
 import com.example.kora.ui.theme.KoraIcons
 import com.example.kora.ui.theme.KoraUi
 
-/** Mika-style guided Phone control setup & pairing wizard: 1) Accessibility -> 2) Wireless pairing -> 3) Done. */
+/** Clean guided Phone control setup & pairing wizard: 1) Accessibility -> 2) Wireless pairing -> 3) Done. */
 @Composable
 fun PairingWizardScreen(
     perms: KoraPermissionStatus,

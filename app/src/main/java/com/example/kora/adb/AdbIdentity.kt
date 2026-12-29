@@ -1,4 +1,4 @@
-﻿package com.example.kora.adb
+package com.example.kora.adb
 
 import com.example.kora.adb.AtomicFiles
 import java.io.ByteArrayInputStream
@@ -25,7 +25,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Mika è‡ªå·±çš„ adb èº«ä»½:ä¸€æŠŠ RSA-2048 é’¥åŒ™ + è‡ªç­¾åè¯ä¹¦ã€‚é…å¯¹æ—¶æŠŠ [adbPublicKey] äº¤ç»™è®¾å¤‡,
+ * Kora è‡ªå·±çš„ adb èº«ä»½:ä¸€æŠŠ RSA-2048 é’¥åŒ™ + è‡ªç­¾åè¯ä¹¦ã€‚é…å¯¹æ—¶æŠŠ [adbPublicKey] äº¤ç»™è®¾å¤‡,
  * ä¹‹åŽæ¯æ¬¡ TLS è¿žæŽ¥éƒ½å‡ºç¤º [certificate](è®¾å¤‡åªæ¯”å¯¹è¯ä¹¦é‡Œçš„å…¬é’¥)ã€‚
  */
 class AdbIdentity(val keyPair: KeyPair, val name: String) {
@@ -80,7 +80,7 @@ class AdbIdentity(val keyPair: KeyPair, val name: String) {
 
         private fun signsWith(key: RSAPrivateKey, e: BigInteger): Boolean = runCatching {
             val pub = KeyFactory.getInstance("RSA").generatePublic(RSAPublicKeySpec(key.modulus, e))
-            val data = "mika-adb-key-check".toByteArray()
+            val data = "kora-adb-key-check".toByteArray()
             val sig = Signature.getInstance("SHA256withRSA").run { initSign(key); update(data); sign() }
             Signature.getInstance("SHA256withRSA").run { initVerify(pub); update(data); verify(sig) }
         }.getOrDefault(false)
@@ -277,14 +277,14 @@ object AdbPublicKey {
     }
 }
 
-/** æœ€å°çš„è‡ªç­¾å X.509 v3 è¯ä¹¦(æ— æ‰©å±•):CN=Mika,1970-01-01 åˆ° 2099-12-31,SHA256withRSAã€‚ */
+/** æœ€å°çš„è‡ªç­¾å X.509 v3 è¯ä¹¦(æ— æ‰©å±•):CN=Kora,1970-01-01 åˆ° 2099-12-31,SHA256withRSAã€‚ */
 internal object SelfSignedCertificate {
     private val SHA256_WITH_RSA = byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x0b)
     private val COMMON_NAME = byteArrayOf(0x55, 0x04, 0x03)
 
     fun create(keyPair: KeyPair): X509Certificate {
         val algId = seq(tlv(0x06, SHA256_WITH_RSA), tlv(0x05, ByteArray(0)))
-        val name = seq(tlv(0x31, seq(tlv(0x06, COMMON_NAME), tlv(0x0c, "Mika".toByteArray()))))
+        val name = seq(tlv(0x31, seq(tlv(0x06, COMMON_NAME), tlv(0x0c, "Kora".toByteArray()))))
         val validity = seq(tlv(0x17, "700101000000Z".toByteArray()), tlv(0x18, "20991231235959Z".toByteArray()))
         val tbs = seq(
             tlv(0xa0, tlv(0x02, byteArrayOf(2))),

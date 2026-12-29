@@ -102,7 +102,7 @@ private val BugIcon = thinIcon(
     "M4 11 h4 M16 11 h4 M4.5 15 l3.5 -1 M19.5 15 l-3.5 -1 M4.5 7 l3.5 1 M19.5 7 l-3.5 1",
 )
 
-/** Exact clone of Mika's "Recovery & repair" screen with matching cards, titles, icons, switches, and live logs. */
+/** "Recovery & repair" screen with matching cards, titles, icons, switches, and live logs. */
 @Composable
 fun RecoveryScreen(
     perms: KoraPermissionStatus,
@@ -138,7 +138,7 @@ fun RecoveryScreen(
                 subtitle = "Don\u2019t show Kora in the system\u2019s recent apps list.",
                 first = true,
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = recovery.hideFromRecents,
                     onCheckedChange = { enabled ->
                         RecoveryManager.setHideFromRecents(context, enabled)
@@ -150,7 +150,7 @@ fun RecoveryScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Card 2: Exact Mika 5-row recovery card
+        // Card 2: Exact Kora 5-row recovery card
         GroupCard {
             ListRow(
                 icon = KoraIcons.Hand,
@@ -165,7 +165,7 @@ fun RecoveryScreen(
                 subtitleColor = if (!recovery.canWriteSecure) warnTint else c.ink2,
                 first = true,
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = recovery.autoRepairAccessibility,
                     onCheckedChange = onToggleAutoA11y,
                 )
@@ -181,7 +181,7 @@ fun RecoveryScreen(
                 subtitleColor = warnTint,
                 onClick = onFixBattery,
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = recovery.batteryWhitelist,
                     onCheckedChange = onToggleBattery,
                 )
@@ -192,7 +192,7 @@ fun RecoveryScreen(
                 subtitle = if (usingShizuku) shizukuNote else null,
                 subtitleColor = warnTint,
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = recovery.restoreAfterReboot,
                     onCheckedChange = onToggleBoot,
                 )
@@ -203,7 +203,7 @@ fun RecoveryScreen(
                 subtitle = if (usingShizuku) shizukuNote else null,
                 subtitleColor = warnTint,
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = recovery.autoWirelessDebugging,
                     onCheckedChange = { RecoveryManager.setAutoWirelessDebugging(context, it) },
                 )
@@ -263,7 +263,7 @@ private fun applyExcludeFromRecents(context: Context, exclude: Boolean) {
 }
 
 @Composable
-internal fun MikaStyleSwitch(
+internal fun KoraStyleSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -271,13 +271,13 @@ internal fun MikaStyleSwitch(
     val trackColor by animateColorAsState(
         targetValue = if (checked) c.ink else c.neutralSoft,
         animationSpec = tween(160),
-        label = "mika-switch-track",
+        label = "kora-switch-track",
     )
     val thumbColor = if (checked && c.isDark) c.surface else Color.White
     val offsetX by animateDpAsState(
         targetValue = if (checked) 22.dp else 3.dp,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f),
-        label = "mika-switch-thumb",
+        label = "kora-switch-thumb",
     )
     Box(
         modifier = Modifier

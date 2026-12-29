@@ -151,7 +151,7 @@ fun NotificationsScreen(
                     KoraProactiveNotifier.setEnabled(ctx, next)
                 },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = proactiveOn,
                     onCheckedChange = { next ->
                         proactiveOn = next
@@ -169,7 +169,7 @@ fun NotificationsScreen(
                         KoraProactiveNotifier.setSpeakEnabled(ctx, next)
                     },
                 ) {
-                    MikaStyleSwitch(
+                    KoraStyleSwitch(
                         checked = speakAlertsOn,
                         onCheckedChange = { next ->
                             speakAlertsOn = next
@@ -183,7 +183,7 @@ fun NotificationsScreen(
                 title = "Show ongoing notifications",
                 onClick = { showOngoing = !showOngoing },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = showOngoing,
                     onCheckedChange = { showOngoing = it },
                 )
@@ -197,7 +197,7 @@ fun NotificationsScreen(
                     KoraProactiveNotifier.setAiSummaryEnabled(ctx, next)
                 },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = aiSummaryOn,
                     onCheckedChange = { next ->
                         aiSummaryOn = next

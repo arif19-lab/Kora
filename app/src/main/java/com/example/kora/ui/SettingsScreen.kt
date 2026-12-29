@@ -1,4 +1,4 @@
-﻿package com.example.kora.ui
+package com.example.kora.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -161,7 +161,7 @@ fun SettingsScreen(
                     com.example.kora.wakeword.WakeWordService.setEnabled(ctx, next)
                 },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = wakeOn,
                     onCheckedChange = { next ->
                         wakeOn = next
@@ -187,7 +187,7 @@ fun SettingsScreen(
                     KoraSplashPrefs.setEnabled(ctx, next)
                 },
             ) {
-                MikaStyleSwitch(
+                KoraStyleSwitch(
                     checked = splashOn,
                     onCheckedChange = { next ->
                         splashOn = next
@@ -266,7 +266,7 @@ fun SettingsScreen(
     }
 }
 
-/** Exact clone of Mika's Phone control screen with live Accessibility, Shizuku, Wireless TLS pairing, Pair again & Unpair. */
+/** Phone control screen with live Accessibility, Shizuku, Wireless TLS pairing, Pair again & Unpair. */
 @Composable
 fun RestrictedSettingsGuideCard(
     onOpenAccessibility: () -> Unit,

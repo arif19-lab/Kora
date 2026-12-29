@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.net.ssl.SSLException
 
-/** Direct port of Mika's AndroidAdb: hardware Keystore-wrapped ADB key + platform TLS 1.3 exporter. */
+/** AndroidAdb: hardware Keystore-wrapped ADB key + platform TLS 1.3 exporter. */
 object AndroidAdb {
     private const val KEYSTORE = "AndroidKeyStore"
     private const val WRAP_ALIAS = "kora_adb_key_wrap"

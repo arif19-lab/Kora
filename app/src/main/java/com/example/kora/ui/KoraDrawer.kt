@@ -75,7 +75,7 @@ import com.example.kora.ui.theme.KoraUi
 
 private val ShortcutShape = RoundedCornerShape(14.dp)
 
-/** Exact Mika-style sidebar drawer: Logo header, 3 shortcut cards, search, clean Recents with long-press menu (Pin/Archive/Rename/Delete), footer Settings + live dot. */
+/** Exact Clean sidebar drawer: Logo header, 3 shortcut cards, search, clean Recents with long-press menu (Pin/Archive/Rename/Delete), footer Settings + live dot. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KoraDrawer(
@@ -170,7 +170,7 @@ fun KoraDrawer(
                 }
             }
 
-            // Exact Mika 3 equal-width shortcut cards (70dp tall, 14dp radius, icon top-left, label bottom-left)
+            // Exact Kora 3 equal-width shortcut cards (70dp tall, 14dp radius, icon top-left, label bottom-left)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -241,7 +241,7 @@ fun KoraDrawer(
                 }
             }
 
-            // Recents header (+ Archived toggle just like Mika)
+            // Recents header (+ Archived toggle for quick access)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -363,7 +363,7 @@ fun KoraDrawer(
                 }
             }
 
-            // Exact Mika lifted-card floating context menu on long press
+            // Exact Kora lifted-card floating context menu on long press
             menuSession?.let { target ->
                 val timeLabel = timeFmt.format(java.util.Date(target.updatedAtMs))
                 Dialog(
@@ -405,7 +405,7 @@ fun KoraDrawer(
                                     )
                                     Text(text = timeLabel, color = c.ink3, fontSize = 11.sp, maxLines = 1)
                                 }
-                                // Floating 220dp Mika MenuCard (exact Mika order & icons: Select / Pin / Archive / Rename / Delete)
+                                // Floating 220dp Kora MenuCard (exact Kora order & icons: Select / Pin / Archive / Rename / Delete)
                                 Column(
                                     modifier = Modifier
                                         .width(220.dp)

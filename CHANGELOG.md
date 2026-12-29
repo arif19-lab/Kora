@@ -7,7 +7,7 @@ All notable changes to **Kora** will be documented in this file.
 ### Added
 - **Home Chat & Streaming Reasoning:** Real-time SSE streaming replies and reasoning display (`reasoning_content`, `reasoning`, `thinking`, `thought`, `<think>`).
 - **Collapsible `Worked >>` Panel:** Groups tool calls and reasoning into one expandable panel per turn with monospace tool cards (`OK` / `FAIL` badges) and blockquote-style reasoning.
-- **Mika-style `+` Composer Sheet:** Camera, Photos (with recent thumbnails & Android All/Limited media permission), Files, Clipboard, Switch model (live in-sheet provider model picker with search & Free filter), Thinking level (`Off` / `Low` / `Medium` / `High`), and Device files.
+- **Clean `+` Composer Sheet:** Camera, Photos (with recent thumbnails & Android All/Limited media permission), Files, Clipboard, Switch model (live in-sheet provider model picker with search & Free filter), Thinking level (`Off` / `Low` / `Medium` / `High`), and Device files.
 - **Attachment Preview Strip:** Bordered horizontal thumbnail preview bar above the composer (capped at 80% screen width).
 - **Session Continuity:** Preserves recent 40 messages (including tool actions) verbatim across app restarts and provider switches, condensing older turns automatically.
 - **Gemini Live & Wake Word:** Real-time bidirectional voice mode and optional on-device Wake Word (off by default).

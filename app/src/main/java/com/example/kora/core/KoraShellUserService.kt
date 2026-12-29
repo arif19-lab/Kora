@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
- * Privileged Shizuku UserService matching Mika's ShizukuShellUserService pattern.
+ * Privileged Shizuku UserService ShizukuShellUserService pattern.
  * Runs inside Shizuku's shell process so Kora can grant WRITE_SECURE_SETTINGS,
  * whitelist battery, and restart Accessibility without a computer or ADB.
  */

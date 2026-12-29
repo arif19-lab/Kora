@@ -29,7 +29,7 @@ import kotlinx.serialization.json.put
 import java.util.UUID
 
 /**
- * Mika-style text chat + autonomous tool-calling session for the Home screen
+ * Clean text chat + autonomous tool-calling session for the Home screen
  * with full multi-session history persisted across app restarts and `New chat`.
  */
 object HomeChatSession {

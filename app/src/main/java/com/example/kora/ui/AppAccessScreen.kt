@@ -229,7 +229,7 @@ fun AppAccessScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        MikaStyleSwitch(
+                        KoraStyleSwitch(
                             checked = allowed,
                             onCheckedChange = { AppAccessStore.setAllowed(app.packageName, it) },
                         )

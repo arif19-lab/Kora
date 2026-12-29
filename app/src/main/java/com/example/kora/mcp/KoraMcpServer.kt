@@ -30,7 +30,7 @@ import java.net.Socket
 import java.util.UUID
 
 /**
- * Lightweight MCP HTTP JSON-RPC 2.0 Server (inspired by Mika's McpService + core/mcp):
+ * Lightweight MCP HTTP JSON-RPC 2.0 Server (McpService + core/mcp):
  * Exposes Kora's Android device tools over HTTP (`/mcp`) with Bearer token auth so
  * Claude Desktop, Cursor, Antigravity, or any MCP client can control this phone.
  */

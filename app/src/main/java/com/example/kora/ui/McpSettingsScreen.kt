@@ -232,7 +232,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
         }.onFailure { Toast.makeText(ctx, "Could not open link", Toast.LENGTH_SHORT).show() }
     }
 
-    // --- SUB-PAGE 1: MIKA GUIDED CONNECT SCREEN (exact auth mode: None / API Key / OAuth Sign-in) ---
+    // --- SUB-PAGE 1: KORA GUIDED CONNECT SCREEN (exact auth mode: None / API Key / OAuth Sign-in) ---
     val presetTarget = connectingPreset
     if (presetTarget != null) {
         var apiKeyInput by remember(presetTarget.url) { mutableStateOf("") }
@@ -442,7 +442,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
         return
     }
 
-    // --- SUB-PAGE 2: MIKA MANAGE SERVER SCREEN ---
+    // --- SUB-PAGE 2: KORA MANAGE SERVER SCREEN ---
     val managed = managingServerId?.let { id -> servers.firstOrNull { it.id == id } }
     if (managed != null) {
         val isBusy = busyServerId == managed.id
@@ -460,7 +460,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                     first = true,
                     onClick = null,
                 ) {
-                    MikaStyleSwitch(
+                    KoraStyleSwitch(
                         checked = managed.enabled,
                         onCheckedChange = { McpClientManager.setEnabled(ctx, managed.id, it) },
                     )
@@ -645,7 +645,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                                 Text(server.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(statusText, fontSize = 11.5.sp, color = statusColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            MikaStyleSwitch(
+                            KoraStyleSwitch(
                                 checked = server.enabled,
                                 onCheckedChange = { on -> McpClientManager.setEnabled(ctx, server.id, on) },
                             )
@@ -657,7 +657,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            // 2. Inline Service directory (exact Mika McpCatalogScreen layout)
+            // 2. Inline Service directory (exact Kora McpCatalogScreen layout)
             val addedByUrl = servers.associateBy { it.url.trim().trimEnd('/').lowercase() }
             val q = catalogQuery.trim()
             val availableCats = McpClientManager.categoryOrder.filter { cat ->
@@ -747,7 +747,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
 
-            // Custom MCP server entry (always visible at top like Mika)
+            // Custom MCP server entry (always visible at top )
             GroupCard {
                 ListRow(
                     icon = KoraIcons.Spark,
@@ -841,7 +841,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                 }
             }
         } else {
-            // --- MIKA CONNECT COMPUTER (INBOUND MCP SERVER) ---
+            // --- KORA CONNECT COMPUTER (INBOUND MCP SERVER) ---
             val statusColor = if (srv.running) okColor else c.ink3
             Column(
                 modifier = Modifier
@@ -877,7 +877,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    MikaStyleSwitch(
+                    KoraStyleSwitch(
                         checked = srv.running,
                         onCheckedChange = { on -> if (on) KoraMcpServer.start(ctx) else KoraMcpServer.stop(ctx) },
                     )

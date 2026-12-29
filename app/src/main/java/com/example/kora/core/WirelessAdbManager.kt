@@ -44,7 +44,7 @@ sealed interface WirelessAdbState {
 }
 
 /**
- * Full Wireless Debugging TLS/mDNS/SPAKE2 pairing manager ported from Mika's adb/ stack.
+ * Full Wireless Debugging TLS/mDNS/SPAKE2 pairing manager adb/ stack.
  * Shows an inline pairing-code notification, pairs via NsdManager + AdbPairing,
  * connects via AdbConnection, and auto-provisions WRITE_SECURE_SETTINGS + battery whitelist.
  */
@@ -176,7 +176,7 @@ object WirelessAdbManager {
         return false
     }
 
-    /** Direct port of Mika's PairingCodeReader + PairingScreen: reads the 6-digit code & port straight from the Settings pairing dialog. */
+    /** PairingCodeReader + PairingScreen: reads the 6-digit code & port straight from the Settings pairing dialog. */
     private fun startAutoCodeReader(app: Context) {
         readerJob?.cancel()
         readerJob = scope.launch {
