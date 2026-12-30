@@ -28,6 +28,7 @@ object AgentHudOverlay {
     private var hudView: LinearLayout? = null
     private var statusText: TextView? = null
     private var dotView: TextView? = null
+    private var stopButtonView: TextView? = null
     private var hideRunnable: Runnable? = null
 
     fun isCancelled(): Boolean = cancelled.get()
@@ -53,6 +54,8 @@ object AgentHudOverlay {
             dotView?.setTextColor(
                 if (cancelled.get()) Color.parseColor("#FF5C5C") else Color.parseColor("#4ADE80"),
             )
+            stopButtonView?.visibility = android.view.View.VISIBLE
+            hudView?.visibility = android.view.View.VISIBLE
             if (autoHideMs > 0L) {
                 scheduleHide(autoHideMs)
             }
@@ -60,7 +63,15 @@ object AgentHudOverlay {
     }
 
     fun complete(context: Context, message: String = "Done") {
-        show(context, message, autoHideMs = 1_800L)
+        mainHandler.post {
+            cancelPendingHide()
+            ensureAttached(context)
+            statusText?.text = compactMessage(message)
+            dotView?.setTextColor(Color.parseColor("#4ADE80"))
+            stopButtonView?.visibility = android.view.View.GONE
+            hudView?.visibility = android.view.View.VISIBLE
+            scheduleHide(3_200L)
+        }
     }
 
     fun hide() {
@@ -163,6 +174,7 @@ object AgentHudOverlay {
             hudView = pill
             statusText = label
             dotView = dot
+            stopButtonView = stopBtn
         }
     }
 

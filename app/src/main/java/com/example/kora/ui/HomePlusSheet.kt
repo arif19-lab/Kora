@@ -71,7 +71,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -240,9 +242,9 @@ internal fun HomePlusSheet(
     LaunchedEffect(Unit) { ExecutorProviderSettings.ensureLoaded(ctx) }
 
     val c = KoraUi.colors
-    val sheetBg = if (c.isDark) Color(0xFF0A0A0B) else Color(0xFFF3F4F6)
-    val cardBg = if (c.isDark) Color(0xFF171719) else Color.White
-    val moreTileBg = if (c.isDark) Color(0xFF242428) else Color(0xFFEAECEF)
+    val sheetBg = if (c.isDark) Color(0xFF303030) else Color(0xFFF3F4F6)
+    val cardBg = if (c.isDark) Color(0xFF414141) else Color.White
+    val moreTileBg = if (c.isDark) Color(0xFF505050) else Color(0xFFEAECEF)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var view by remember { mutableStateOf(PlusSheetView.Main) }
 
@@ -269,6 +271,8 @@ internal fun HomePlusSheet(
     var fetchErr by remember { mutableStateOf("") }
     var modelSearch by remember { mutableStateOf("") }
     var freeOnly by remember { mutableStateOf(false) }
+    var probingAuto by remember { mutableStateOf(false) }
+    val sheetScope = rememberCoroutineScope()
 
     // Photo permission + recent photos strip (shows Android All/Limited dialog on first open).
     var permTick by remember { mutableIntStateOf(0) }
@@ -437,6 +441,7 @@ internal fun HomePlusSheet(
                                 .clip(RoundedCornerShape(22.dp))
                                 .background(cardBg),
                         ) {
+                            val trailingText = if (c.isDark) Color(0xFFD1D1D6) else c.ink2
                             PlusListRow(
                                 icon = Icons.Outlined.AutoAwesome,
                                 title = "Switch model",
@@ -445,13 +450,13 @@ internal fun HomePlusSheet(
                                 trailing = {
                                     Text(
                                         text = activeModelLabel,
-                                        color = c.ink3,
+                                        color = trailingText,
                                         fontSize = 12.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.widthIn(max = 160.dp),
                                     )
-                                    Icon(Icons.Rounded.ChevronRight, null, tint = c.ink3, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = trailingText, modifier = Modifier.size(18.dp))
                                 },
                             )
                             PlusListRow(
@@ -462,11 +467,11 @@ internal fun HomePlusSheet(
                                 trailing = {
                                     Text(
                                         text = thinkingEffortLabel(effort),
-                                        color = c.ink3,
+                                        color = trailingText,
                                         fontSize = 12.5.sp,
                                         maxLines = 1,
                                     )
-                                    Icon(Icons.Rounded.ChevronRight, null, tint = c.ink3, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = trailingText, modifier = Modifier.size(18.dp))
                                 },
                             )
                             PlusListRow(
@@ -475,7 +480,7 @@ internal fun HomePlusSheet(
                                 first = false,
                                 onClick = { runCatching { filesLauncher.launch(arrayOf("*/*")) } },
                                 trailing = {
-                                    Icon(Icons.Rounded.ChevronRight, null, tint = c.ink3, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = trailingText, modifier = Modifier.size(18.dp))
                                 },
                             )
                         }
@@ -560,6 +565,7 @@ internal fun HomePlusSheet(
                         (!freeOnly || m.isFree) &&
                             (modelSearch.isBlank() || m.id.contains(modelSearch.trim(), ignoreCase = true))
                     }
+                    val autoBest = remember(fetchedModels) { ExecutorProviderSettings.pickBestModel(fetchedModels) }
 
                     LazyColumn(
                         modifier = Modifier
@@ -583,6 +589,47 @@ internal fun HomePlusSheet(
                                     }
                                 },
                             )
+                        }
+
+                        if (autoBest != null) {
+                            item(key = "__auto_best__") {
+                                val isAutoSelected = cfg.active && cfg.model.equals(autoBest.id, ignoreCase = true)
+                                PlusListRow(
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    title = if (probingAuto) "Testing top models…" else "Auto best (verified)",
+                                    subtitle = if (probingAuto) {
+                                        "Checking which model actually responds"
+                                    } else {
+                                        "Probes top free/capable models and picks the first working one"
+                                    },
+                                    first = false,
+                                    onClick = {
+                                        if (!probingAuto && canFetchTarget) {
+                                            probingAuto = true
+                                            fetchErr = ""
+                                            sheetScope.launch {
+                                                val res = ExecutorProviderSettings.pickWorkingBestModel(
+                                                    targetBaseUrl, targetApiKey, fetchedModels,
+                                                )
+                                                probingAuto = false
+                                                res.onSuccess { (best, _) ->
+                                                    ExecutorProviderSettings.save(ctx, targetProviderName, targetBaseUrl, targetApiKey, best.id)
+                                                    onDismiss()
+                                                }.onFailure { err ->
+                                                    fetchErr = err.message ?: "No working model found"
+                                                }
+                                            }
+                                        }
+                                    },
+                                    trailing = {
+                                        if (probingAuto) {
+                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
+                                        } else if (isAutoSelected) {
+                                            Icon(Icons.Rounded.Check, null, tint = Color(0xFF22C55E), modifier = Modifier.size(18.dp))
+                                        }
+                                    },
+                                )
+                            }
                         }
 
                         if (fetchingModels) {
@@ -743,6 +790,9 @@ private fun RowScope.PlusQuickButton(
     onClick: () -> Unit,
 ) {
     val c = KoraUi.colors
+    val iconColor = if (c.isDark) Color.White else c.ink
+    val labelColor = if (c.isDark) Color(0xFFECECEF) else c.ink
+    val badgeBg = if (c.isDark) Color(0xFF525255) else Color(0xFFEAECEF)
     Column(
         modifier = Modifier
             .weight(1f)
@@ -752,19 +802,27 @@ private fun RowScope.PlusQuickButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = c.ink,
+        Box(
             modifier = Modifier
-                .size(26.dp)
-                .then(if (iconRotation != 0f) Modifier.graphicsLayer { rotationZ = iconRotation } else Modifier),
-        )
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = iconColor,
+                modifier = Modifier
+                    .size(22.dp)
+                    .then(if (iconRotation != 0f) Modifier.graphicsLayer { rotationZ = iconRotation } else Modifier),
+            )
+        }
         Text(
             text = label,
-            color = c.ink2,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Normal,
+            color = labelColor,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -781,25 +839,37 @@ private fun PlusListRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val c = KoraUi.colors
+    val titleColor = if (c.isDark) Color.White else c.ink
+    val subColor = if (c.isDark) Color(0xFFD1D1D6) else c.ink2
+    val dividerColor = if (c.isDark) Color.White.copy(alpha = 0.12f) else c.hair
+    val badgeBg = if (c.isDark) Color(0xFF525255) else Color(0xFFEAECEF)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 58.dp)
             .then(
                 if (first) Modifier else Modifier.drawBehind {
-                    drawLine(c.hair, Offset(50.dp.toPx(), 0f), Offset(size.width, 0f), strokeWidth = 0.5.dp.toPx())
+                    drawLine(dividerColor, Offset(64.dp.toPx(), 0f), Offset(size.width, 0f), strokeWidth = 0.6.dp.toPx())
                 },
             )
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 16.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, null, modifier = Modifier.size(22.dp), tint = c.ink2)
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, null, modifier = Modifier.size(19.dp), tint = titleColor)
+        }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = c.ink, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = c.ink3, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = subColor, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         trailing?.invoke(this)
@@ -813,6 +883,7 @@ private fun PlusSheetHeader(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val c = KoraUi.colors
+    val titleColor = if (c.isDark) Color(0xFFE5E5EA) else c.ink2
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -827,13 +898,13 @@ private fun PlusSheetHeader(
                 .clickable(role = Role.Button, onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.ink, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = if (c.isDark) Color.White else c.ink, modifier = Modifier.size(18.dp))
         }
         Text(
             text = title,
-            color = c.ink3,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            color = titleColor,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

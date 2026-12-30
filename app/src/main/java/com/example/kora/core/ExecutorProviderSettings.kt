@@ -125,7 +125,12 @@ object ExecutorProviderSettings {
     private const val KEY_PROVIDER_KEYS_ENC = "provider_keys_enc"
     private const val KEY_PROVIDER_MODELS = "provider_models"
     private const val KEY_REASONING_EFFORT = "reasoning_effort"
+    private const val KEY_GEMINI_EXECUTOR_MODEL = "gemini_executor_model"
     const val MAX_RUN_HISTORY = 6
+    val geminiExecutorQuickModels = listOf(
+        "gemini-2.5-flash",
+        "gemini-flash-lite-latest",
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val cipher = KeystoreKeyCipher("kora-executor-provider")
@@ -142,6 +147,8 @@ object ExecutorProviderSettings {
     val runHistory: StateFlow<List<LastRunReport>> = _runHistory.asStateFlow()
     private val _reasoningEffort = MutableStateFlow("off")
     val reasoningEffort: StateFlow<String> = _reasoningEffort.asStateFlow()
+    private val _geminiExecutorModel = MutableStateFlow("gemini-2.5-flash")
+    val geminiExecutorModel: StateFlow<String> = _geminiExecutorModel.asStateFlow()
 
     private const val RATE_LIMIT_COOLDOWN_MS = 6_000L
     private const val OUT_OF_CREDITS_COOLDOWN_MS = 60_000L
@@ -151,6 +158,10 @@ object ExecutorProviderSettings {
 
     @Volatile
     private var rateLimitedUntilMs: Long = 0L
+
+    @Volatile
+    var lastFailureReason: String = ""
+        private set
 
     fun isRateLimited(): Boolean = System.currentTimeMillis() < rateLimitedUntilMs
 
@@ -215,7 +226,17 @@ object ExecutorProviderSettings {
             _runHistory.value = history
             _lastRun.value = history.firstOrNull()
             _reasoningEffort.value = prefs.getString(KEY_REASONING_EFFORT, "off").orEmpty().ifBlank { "off" }
+            _geminiExecutorModel.value = prefs.getString(KEY_GEMINI_EXECUTOR_MODEL, "gemini-2.5-flash").orEmpty().ifBlank { "gemini-2.5-flash" }
         }
+    }
+
+    fun setGeminiExecutorModel(context: Context, model: String) {
+        ensureLoaded(context)
+        val clean = model.trim().ifBlank { "gemini-2.5-flash" }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_GEMINI_EXECUTOR_MODEL, clean)
+            .apply()
+        _geminiExecutorModel.value = clean
     }
 
     fun setReasoningEffort(context: Context, level: String) {
@@ -513,6 +534,64 @@ object ExecutorProviderSettings {
         data class Text(val text: String, val thinking: String = "") : ChatTurnResult()
     }
 
+    /**
+     * Automatically scores and picks the best agent-capable model from ANY provider's list
+     * without hardcoding a specific company or model ID.
+     * Prioritizes: non-utility chat model -> tool calling -> free tier -> reasoning -> vision -> context length.
+     */
+    fun pickBestModel(models: List<ModelInfo>): ModelInfo? =
+        rankCandidateModels(models).firstOrNull()
+
+    /**
+     * Ranks models strictly by real capabilities (toolCall, free, reasoning, vision, context)
+     * without hardcoding any vendor or model ID, skipping non-chat utility models.
+     */
+    fun rankCandidateModels(models: List<ModelInfo>): List<ModelInfo> {
+        if (models.isEmpty()) return emptyList()
+        val nonChatTokens = listOf(
+            "embed", "rerank", "moderation", "whisper", "tts", "transcribe",
+            "dall-e", "imagen", "flux", "stable-diffusion", "guard", "shield",
+        )
+        return models.sortedByDescending { m ->
+            val low = m.id.lowercase()
+            val isNonChat = nonChatTokens.any { low.contains(it) }
+            var score = 0
+            if (isNonChat) score -= 500
+            if (m.toolCall) score += 50
+            if (m.isFree) score += 40
+            if (m.reasoning) score += 25
+            if (m.vision) score += 20
+            score += ((m.contextLength ?: 0) / 16_000).coerceIn(0, 15)
+            score
+        }
+    }
+
+    /**
+     * Probes the top ranked candidates live via testModel() and returns the first model
+     * that actually responds successfully (avoids dead, 402, 404, or rate-limited models).
+     */
+    suspend fun pickWorkingBestModel(
+        baseUrl: String,
+        apiKey: String,
+        models: List<ModelInfo>,
+        maxProbes: Int = 5,
+    ): Result<Pair<ModelInfo, Long>> = withContext(Dispatchers.IO) {
+        val candidates = rankCandidateModels(models).take(maxProbes)
+        if (candidates.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("No models available to test"))
+        }
+        var lastErr = "No working model found"
+        for (cand in candidates) {
+            val t0 = System.currentTimeMillis()
+            val res = testModel(baseUrl, apiKey, cand.id)
+            if (res.isSuccess) {
+                return@withContext Result.success(cand to (System.currentTimeMillis() - t0))
+            }
+            lastErr = "${cand.id}: ${res.exceptionOrNull()?.message ?: "failed"}"
+        }
+        Result.failure(IllegalStateException(lastErr))
+    }
+
     /** Built-in Gemini via OpenAI-compatible endpoint so Home chat & fallbacks share one tool loop. */
     fun geminiOpenAiConfig(geminiApiKey: String, model: String = "gemini-2.5-flash"): Config = Config(
         enabled = geminiApiKey.isNotBlank(),
@@ -634,6 +713,7 @@ object ExecutorProviderSettings {
                     }
                 }
                 val err = conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use(BufferedReader::readText) }.orEmpty()
+                lastFailureReason = "${config.name} HTTP $code"
                 KoraLog.warn("provider", "${config.name} HTTP $code: ${err.take(140)}")
                 return null to code
             }
@@ -813,7 +893,14 @@ object ExecutorProviderSettings {
         maxTokens: Int = 4_096,
         temperature: Double = 0.0,
     ): ToolCallResult? = withContext(Dispatchers.IO) {
-        if (!config.active || isRateLimited()) return@withContext null
+        if (!config.active) {
+            lastFailureReason = "${config.name}: inactive"
+            return@withContext null
+        }
+        if (isRateLimited()) {
+            lastFailureReason = "${config.name}: rate-limit cooldown"
+            return@withContext null
+        }
         val (first, code) = postMessages(config, messages, tools, maxTokens, temperature)
         if (first != null) return@withContext first
         // Only retry without `tools` when the provider rejected the schema (HTTP 400/422),
@@ -835,6 +922,10 @@ object ExecutorProviderSettings {
             put("max_tokens", maxTokens)
             put("temperature", temperature)
             put("messages", messages)
+            val effort = _reasoningEffort.value
+            if (effort in setOf("low", "medium", "high")) {
+                put("reasoning_effort", effort)
+            }
             if (tools != null && tools.isNotEmpty()) {
                 put("tools", tools)
                 put("tool_choice", "auto")
@@ -844,12 +935,15 @@ object ExecutorProviderSettings {
             (URL("${normalizeBaseUrl(config.baseUrl)}/chat/completions").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
-                connectTimeout = 4_000
-                readTimeout = 15_000
+                connectTimeout = 5_000
+                readTimeout = 40_000
                 applyProviderHeaders(this, config.baseUrl, config.apiKey)
                 setRequestProperty("Content-Type", "application/json")
             }
-        }.getOrNull() ?: return null to 0
+        }.getOrNull() ?: run {
+            lastFailureReason = "${config.name}: connection failed"
+            return null to 0
+        }
         return try {
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
             val code = conn.responseCode
@@ -859,12 +953,20 @@ object ExecutorProviderSettings {
                     402 -> rateLimitedUntilMs = System.currentTimeMillis() + OUT_OF_CREDITS_COOLDOWN_MS
                 }
                 val err = conn.errorStream?.let { BufferedReader(InputStreamReader(it)).use(BufferedReader::readText) }.orEmpty()
+                lastFailureReason = "${config.name} HTTP $code"
                 KoraLog.warn("provider", "${config.name} HTTP $code: ${err.take(140)}")
                 return null to code
             }
             val body = BufferedReader(InputStreamReader(conn.inputStream)).use(BufferedReader::readText)
-            parseToolCallResult(body) to code
+            val parsed = parseToolCallResult(body)
+            if (parsed == null) {
+                lastFailureReason = "${config.name}: no tool/action returned"
+            } else {
+                lastFailureReason = ""
+            }
+            parsed to code
         } catch (e: Exception) {
+            lastFailureReason = "${config.name}: ${e.message ?: "error"}"
             KoraLog.warn("provider", "${config.name} failed: ${e.message}")
             null to 0
         } finally {
@@ -937,7 +1039,14 @@ object ExecutorProviderSettings {
         temperature: Double = 0.0,
         tools: JsonArray? = null,
     ): String? = withContext(Dispatchers.IO) {
-        if (!config.active || isRateLimited()) return@withContext null
+        if (!config.active) {
+            lastFailureReason = "${config.name}: inactive"
+            return@withContext null
+        }
+        if (isRateLimited()) {
+            lastFailureReason = "${config.name}: rate-limit cooldown"
+            return@withContext null
+        }
         val (first, code) = postChatCompletion(config, prompt, maxTokens, temperature, tools)
         if (first != null) return@withContext first
         // Only retry without `tools` when the provider rejected the schema (HTTP 400/422).
@@ -1046,6 +1155,8 @@ object ExecutorProviderSettings {
             add(fn("lock_device", "Lock phone", emptyMap()))
             add(fn("read_notifications", "Read notifications", emptyMap()))
             add(fn("device_status", "Read phone status", emptyMap()))
+            add(fn("task_status", "Check which exact model/provider ran the latest Executor task and its status", mapOf("task_id" to "Optional task id")))
+            add(fn("read_task_result", "Read the latest finished Executor task result", mapOf("task_id" to "Optional task id")))
             add(fn("app_details", "Read app info", mapOf("name" to "App name"), listOf("name")))
             add(fn("done", "Mark goal complete", mapOf("summary" to "Short summary"), listOf("summary")))
         }

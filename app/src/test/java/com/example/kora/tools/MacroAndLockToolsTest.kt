@@ -249,6 +249,18 @@ class MacroAndLockToolsTest {
     }
 
     @Test
+    fun pickBestModelPrefersFreeToolCapableChatModel() {
+        val list = listOf(
+            com.example.kora.core.ExecutorProviderSettings.ModelInfo(id = "text-embedding-3-large", isFree = true, toolCall = true, reasoning = true, vision = true, contextLength = 128_000),
+            com.example.kora.core.ExecutorProviderSettings.ModelInfo(id = "vendor/basic-chat:free", isFree = true, toolCall = false, reasoning = false, vision = false, contextLength = 8_000),
+            com.example.kora.core.ExecutorProviderSettings.ModelInfo(id = "vendor/paid-agent", isFree = false, toolCall = true, reasoning = true, vision = true, contextLength = 128_000),
+            com.example.kora.core.ExecutorProviderSettings.ModelInfo(id = "vendor/free-agent:free", isFree = true, toolCall = true, reasoning = true, vision = true, contextLength = 128_000),
+        )
+        val picked = com.example.kora.core.ExecutorProviderSettings.pickBestModel(list)
+        assertEquals("vendor/free-agent:free", picked?.id)
+    }
+
+    @Test
     fun personalMemoryBlocksSecretsAndParsesOps() {
         assertTrue(com.example.kora.core.PersonalMemory.isSensitive("my password is 123"))
         assertTrue(com.example.kora.core.PersonalMemory.isSensitive("oc_sk_1234567890abcdef"))

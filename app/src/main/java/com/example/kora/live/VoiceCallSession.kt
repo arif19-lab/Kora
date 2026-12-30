@@ -94,7 +94,18 @@ object VoiceCallSession {
     private var agentAnsweredTurn = false
 
     @Synchronized
-    fun start(context: Context, config: KoraConfig) {
+    fun reconnect(context: Context, config: KoraConfig) {
+        if (!config.isReady) return
+        val wasActive = _state.value == CallState.Live || _state.value == CallState.Connecting
+        if (!wasActive) return
+        sessionToken++
+        stopInternal()
+        _state.value = CallState.Idle
+        start(context, config, preserveTranscript = true)
+    }
+
+    @Synchronized
+    fun start(context: Context, config: KoraConfig, preserveTranscript: Boolean = false) {
         if (_state.value == CallState.Connecting || _state.value == CallState.Live) return
         if (!config.isReady) {
             _statusText.value = "Add Gemini API key in Settings"
@@ -122,7 +133,9 @@ object VoiceCallSession {
             }
         }
 
-        _transcript.value = emptyList()
+        if (!preserveTranscript) {
+            _transcript.value = emptyList()
+        }
         pendingEndCall = false
         lastAudioChunkAt = 0L
         lastAgentNorm = ""

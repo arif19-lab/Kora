@@ -50,9 +50,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -112,10 +115,14 @@ private val ScanIcon = callIcon(
     "M4 9 V6 a2 2 0 0 1 2 -2 h3 M15 4 h3 a2 2 0 0 1 2 2 v3 M20 15 v3 a2 2 0 0 1 -2 2 h-3 M9 20 H6 a2 2 0 0 1 -2 -2 v-3 M7 12 h10",
 )
 
-private val CollapseDoubleLeftIcon = callIcon(
-    "collapse-double-left",
-    "M13 6 l-5 6 l5 6",
-    "M19 6 l-5 6 l5 6",
+private val CollapseMinimizeIcon = callIcon(
+    "collapse-minimize",
+    // Bottom-left arrow pointing up-right toward center
+    "M5 19 L10.5 13.5",
+    "M6.5 13.5 H10.5 V17.5",
+    // Top-right arrow pointing down-left toward center
+    "M19 5 L13.5 10.5",
+    "M17.5 10.5 H13.5 V6.5",
 )
 
 /** Real iOS 26 Liquid Glass Call Screen powered by Kyant0/AndroidLiquidGlass (`backdrop` AGSL lens + blur + vibrancy). */
@@ -134,6 +141,90 @@ fun VoiceCallScreen(
 ) {
     // Transcript (including tool logs together) is OFF by default for a clean call screen.
     var showTranscript by remember { mutableStateOf(false) }
+    var showCallMenu by remember { mutableStateOf(false) }
+    var showVoiceDialog by remember { mutableStateOf(false) }
+    var showLiveModelDialog by remember { mutableStateOf(false) }
+    val callScope = rememberCoroutineScope()
+    val callCtx = androidx.compose.ui.platform.LocalContext.current
+    val koraSettings = remember { com.example.kora.core.KoraSettings(callCtx) }
+    var currentVoice by remember { mutableStateOf(koraSettings.config.value.voice) }
+    var currentLiveModel by remember { mutableStateOf(koraSettings.config.value.model) }
+    var liveFetchedModels by remember { mutableStateOf<List<com.example.kora.live.GeminiModelInfo>>(emptyList()) }
+    var fetchingLiveModels by remember { mutableStateOf(false) }
+    var liveModelsErr by remember { mutableStateOf<String?>(null) }
+    var fetchedVoices by remember { mutableStateOf<List<com.example.kora.live.GeminiVoiceInfo>>(emptyList()) }
+    var nextVoicePageToken by remember { mutableStateOf<String?>(null) }
+    var fetchingVoices by remember { mutableStateOf(false) }
+    var loadingMoreVoices by remember { mutableStateOf(false) }
+    var loadingAllVoices by remember { mutableStateOf(false) }
+    var voiceFetchErr by remember { mutableStateOf<String?>(null) }
+
+    fun triggerFetchLiveModels() {
+        showLiveModelDialog = true
+        val key = koraSettings.config.value.apiKey.trim()
+        if (key.isBlank()) {
+            liveModelsErr = "Add a Gemini API key first."
+            return
+        }
+        fetchingLiveModels = true
+        liveModelsErr = null
+        callScope.launch {
+            val res = com.example.kora.live.GeminiModelFetcher.fetchModels(key)
+            fetchingLiveModels = false
+            res.onSuccess { liveFetchedModels = it }
+                .onFailure { liveModelsErr = it.message ?: "Failed to load models" }
+        }
+    }
+
+    fun triggerFetchVoices(loadMore: Boolean = false) {
+        if (!loadMore) showVoiceDialog = true
+        val key = koraSettings.config.value.apiKey.trim()
+        if (key.isBlank()) {
+            voiceFetchErr = null
+            return
+        }
+        if (loadMore && (loadingMoreVoices || nextVoicePageToken == null)) return
+        if (loadMore) loadingMoreVoices = true else fetchingVoices = true
+        voiceFetchErr = null
+        callScope.launch {
+            val res = com.example.kora.live.GeminiModelFetcher.fetchVoicesPage(
+                apiKey = key,
+                pageToken = if (loadMore) nextVoicePageToken else null,
+                pageSize = 60,
+            )
+            if (loadMore) loadingMoreVoices = false else fetchingVoices = false
+            res.onSuccess { page ->
+                val combined = if (loadMore) (fetchedVoices + page.voices).distinctBy { it.id } else page.voices
+                fetchedVoices = combined
+                nextVoicePageToken = page.nextPageToken
+            }.onFailure {
+                voiceFetchErr = it.message ?: "Failed to load voices"
+            }
+        }
+    }
+
+    fun triggerLoadAllVoicesForSearch() {
+        val key = koraSettings.config.value.apiKey.trim()
+        if (key.isBlank() || loadingAllVoices || nextVoicePageToken == null) return
+        loadingAllVoices = true
+        callScope.launch {
+            var token = nextVoicePageToken
+            val all = fetchedVoices.toMutableList()
+            while (token != null) {
+                val res = com.example.kora.live.GeminiModelFetcher.fetchVoicesPage(
+                    apiKey = key,
+                    pageToken = token,
+                    pageSize = 200,
+                )
+                val page = res.getOrNull() ?: break
+                all.addAll(page.voices)
+                token = page.nextPageToken
+                fetchedVoices = all.distinctBy { it.id }
+                nextVoicePageToken = token
+            }
+            loadingAllVoices = false
+        }
+    }
     var typing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var startedAt by remember { mutableLongStateOf(0L) }
@@ -149,6 +240,11 @@ fun VoiceCallScreen(
         } else if (callState == CallState.Idle) {
             startedAt = 0L
             elapsedSec = 0L
+        }
+        if (callState == CallState.Live || callState == CallState.Connecting) {
+            com.example.kora.overlay.KoraOrbOverlay.show(callCtx)
+            delay(80L)
+            com.example.kora.overlay.KoraOrbOverlay.setIslandMode(true)
         }
     }
     LaunchedEffect(startedAt) {
@@ -252,12 +348,38 @@ fun VoiceCallScreen(
     }
 
     val auraTransition = rememberInfiniteTransition(label = "aura3d")
-    val orbitDeg by auraTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 16000, easing = LinearEasing)),
-        label = "orbitDeg",
+    var ringDeg by remember { mutableStateOf(0f) }
+    var ringSpeakingNow by remember { mutableStateOf(false) }
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (active && ringSpeakingNow) 1f else 0f,
+        animationSpec = tween(durationMillis = 320),
+        label = "ringAlpha",
     )
+    LaunchedEffect(active, speaking, muted) {
+        if (!active) {
+            ringSpeakingNow = false
+            return@LaunchedEffect
+        }
+        var lastNs = 0L
+        var holdSpinUntilMs = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { ns ->
+                if (lastNs == 0L) lastNs = ns
+                val dtSec = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNs = ns
+                val nowMs = System.currentTimeMillis()
+                val userTalking = !muted && com.example.kora.live.VoiceCallSession.userAudioLevel > 0.08f
+                if (speaking || userTalking) {
+                    holdSpinUntilMs = nowMs + 450L
+                }
+                val isSpinning = nowMs <= holdSpinUntilMs
+                if (ringSpeakingNow != isSpinning) ringSpeakingNow = isSpinning
+                if (isSpinning) {
+                    ringDeg = (ringDeg + dtSec * 68f) % 360f
+                }
+            }
+        }
+    }
     val ripplePhase by auraTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -284,120 +406,24 @@ fun VoiceCallScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Backdrop layer: stage gradient + 3D volumetric audio-reactive aura (refracted by the Liquid Glass circle & buttons)
+        // Backdrop layer: wallpaper + subtle scrim + 3D volumetric audio-reactive aura (refracted by Liquid Glass circle & buttons)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
                 .background(bgBrush),
         ) {
-            if (avatarAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = avatarAlpha },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .drawBehind {
-                                val cx = size.width * 0.5f
-                                val cy = size.height * 0.435f
-                                val baseR = size.minDimension * 0.42f
-                                val pulseBoost = if (speaking) 1f + 0.07f * breathPhase else 1f + 0.025f * breathPhase
-                                val coreR = baseR * 1.48f * pulseBoost
-
-                                // 1. Outer soft volumetric bloom (gives floating 3D depth against dark charcoal)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            glowColor.copy(alpha = glowAlpha * 0.95f),
-                                            Color(0xFF7D5C2B).copy(alpha = glowAlpha * 0.42f),
-                                            Color(0xFF2B2219).copy(alpha = glowAlpha * 0.16f),
-                                            Color.Transparent,
-                                        ),
-                                        center = Offset(cx, cy),
-                                        radius = coreR,
-                                    ),
-                                    center = Offset(cx, cy),
-                                    radius = coreR,
-                                )
-
-                                // 2. Inner crisp backlit rim halo hugging the circular glass avatar
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            glowColor.copy(alpha = glowAlpha * (if (speaking) 0.95f else 0.45f)),
-                                            Color.Transparent,
-                                        ),
-                                        center = Offset(cx, cy),
-                                        radius = baseR * 1.08f,
-                                    ),
-                                    center = Offset(cx, cy),
-                                    radius = baseR * 1.08f,
-                                )
-
-                                // 3. Two tilted 3D-perspective orbital rings slowly counter-rotating
-                                val ringAlpha = if (speaking) 0.34f else 0.14f
-                                val ringW1 = baseR * (if (speaking) 2.26f else 2.08f) * pulseBoost
-                                val ringH1 = ringW1 * 0.42f
-                                rotate(degrees = -18f + orbitDeg * 0.08f, pivot = Offset(cx, cy)) {
-                                    drawOval(
-                                        brush = Brush.sweepGradient(
-                                            colors = listOf(
-                                                glowColor.copy(alpha = ringAlpha),
-                                                Color.White.copy(alpha = ringAlpha * 0.7f),
-                                                glowColor.copy(alpha = 0.02f),
-                                                glowColor.copy(alpha = ringAlpha * 0.65f),
-                                                glowColor.copy(alpha = ringAlpha),
-                                            ),
-                                            center = Offset(cx, cy),
-                                        ),
-                                        topLeft = Offset(cx - ringW1 * 0.5f, cy - ringH1 * 0.5f),
-                                        size = Size(ringW1, ringH1),
-                                        style = Stroke(width = if (speaking) 2.2.dp.toPx() else 1.2.dp.toPx()),
-                                    )
-                                }
-
-                                val ringW2 = baseR * (if (speaking) 2.48f else 2.24f)
-                                val ringH2 = ringW2 * 0.36f
-                                rotate(degrees = 24f - orbitDeg * 0.06f, pivot = Offset(cx, cy)) {
-                                    drawOval(
-                                        brush = Brush.sweepGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = ringAlpha * 0.45f),
-                                                glowColor.copy(alpha = 0.01f),
-                                                glowColor.copy(alpha = ringAlpha * 0.75f),
-                                                Color.White.copy(alpha = ringAlpha * 0.2f),
-                                                Color.White.copy(alpha = ringAlpha * 0.45f),
-                                            ),
-                                            center = Offset(cx, cy),
-                                        ),
-                                        topLeft = Offset(cx - ringW2 * 0.5f, cy - ringH2 * 0.5f),
-                                        size = Size(ringW2, ringH2),
-                                        style = Stroke(width = if (speaking) 1.6.dp.toPx() else 1.0.dp.toPx()),
-                                    )
-                                }
-
-                                // 4. Dual expanding translucent voice ripple waves when speaking
-                                if (speaking) {
-                                    for (i in 0..1) {
-                                        val p = (ripplePhase + i * 0.5f) % 1f
-                                        val r = baseR * (0.90f + 0.58f * p)
-                                        val a = (1f - p) * (1f - p) * 0.38f
-                                        drawCircle(
-                                            color = glowColor.copy(alpha = a),
-                                            radius = r,
-                                            center = Offset(cx, cy),
-                                            style = Stroke(width = (1.8f + (1f - p) * 1.4f).dp.toPx()),
-                                        )
-                                    }
-                                }
-                            },
-                    )
-                }
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(id = com.example.kora.R.drawable.call_screen_bg),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f)),
+            )
         }
 
         // Foreground layout: header | weight(1f) clear stage or non-clipping transcript+logs | composer | 2x3 glass controls
@@ -407,87 +433,132 @@ fun VoiceCallScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // Top header: centered timer + Kora title; when transcript is ON, show a medium avatar box on the top-left
+            // Top bar matching WhatsApp call layout: [Collapse]  [Kora + Timer]  [3-dot Menu]
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showTranscript,
-                    enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                    exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                // Top-left: Liquid Glass minimize/collapse with spring drag physics
+                LiquidGlassTopButton(
+                    backdrop = backdrop,
+                    icon = CollapseMinimizeIcon,
+                    contentDescription = "Back to home",
+                    baseSize = 54.dp,
+                    iconSize = 26.dp,
                     modifier = Modifier.align(Alignment.CenterStart),
+                    onClick = onCollapse,
+                )
+
+                // Center: stylized Kora title + live call timer/status
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    val miniShape = RoundedCornerShape(22.dp)
-                    Box(
-                        modifier = Modifier
-                            .size(width = 92.dp, height = 106.dp)
-                            .clip(miniShape)
-                            .drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { miniShape },
-                                effects = {
-                                    vibrancy()
-                                    blur(14.dp.toPx())
-                                },
-                                onDrawSurface = { drawRect(Color(0xFF1E1E22).copy(alpha = 0.72f)) },
-                            )
-                            .border(0.8.dp, Color.White.copy(alpha = 0.24f), miniShape)
-                            .drawBehind {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            glowColor.copy(alpha = if (speaking) 0.30f else 0.16f),
-                                            Color.Transparent,
-                                        ),
-                                        center = Offset(size.width * 0.5f, size.height * 0.48f),
-                                        radius = size.maxDimension * 0.65f,
-                                    ),
-                                    center = Offset(size.width * 0.5f, size.height * 0.48f),
-                                    radius = size.maxDimension * 0.65f,
-                                )
-                            },
-                        contentAlignment = Alignment.BottomCenter,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        MikoMeshAvatar(
-                            speaking = speaking,
-                            audioLevel = level,
-                            expr = avatarExpr,
-                            motion = motionId,
-                            motionTrigger = motionTrigger.toInt(),
+                        Text(
+                            text = "Kora",
+                            color = Color.White,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val dotColor = when {
+                            callState == CallState.Error -> Color(0xFFFF6B63)
+                            active -> Color(0xFF4ADE80)
+                            else -> Color(0xFFFBBF24)
+                        }
+                        Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = 4.dp, end = 4.dp, top = 8.dp),
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                        Text(
+                            text = if (active) clock else statusText,
+                            color = if (callState == CallState.Error) Color(0xFFFF6B63) else Color.White.copy(alpha = 0.72f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
                         )
                     }
                 }
 
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = if (active) clock else statusText,
-                        color = if (callState == CallState.Error) Color(0xFFFF6B63) else Color.White.copy(alpha = 0.80f),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.4.sp,
-                        maxLines = 1,
+                // Top-right: Liquid Glass 3-dot menu with spring drag physics
+                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                    LiquidGlassTopButton(
+                        backdrop = backdrop,
+                        icon = KoraIcons.More,
+                        contentDescription = "More options",
+                        baseSize = 54.dp,
+                        iconSize = 25.dp,
+                        onClick = { showCallMenu = true },
                     )
-                    Text(
-                        text = "Kora",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
+                    // Inline Liquid Glass menu panel rendered inside the same window so drawBackdrop refracts the real wallpaper!
+                    // (Rendered below the top bar in the outer Box.)
                 }
             }
 
-            // Properly bounded middle area — NEVER clips behind the header or bottom buttons
+            if (showLiveModelDialog) {
+                ModelPickerDialog(
+                    selectedModel = currentLiveModel,
+                    fetchedModels = liveFetchedModels,
+                    isLoading = fetchingLiveModels,
+                    error = liveModelsErr,
+                    selectedBorder = Color(0xFF4ADE80),
+                    onRetry = { triggerFetchLiveModels() },
+                    onSelect = { picked ->
+                        val cfg = koraSettings.config.value
+                        koraSettings.save(cfg.apiKey, picked, cfg.voice, cfg.customPrompt)
+                        currentLiveModel = picked
+                        showLiveModelDialog = false
+                        if (active || callState == CallState.Connecting) {
+                            com.example.kora.live.VoiceCallSession.reconnect(callCtx, koraSettings.config.value)
+                        }
+                    },
+                    onDismiss = { showLiveModelDialog = false },
+                )
+            }
+
+            if (showVoiceDialog) {
+                VoicePickerDialog(
+                    apiKey = koraSettings.config.value.apiKey.trim(),
+                    selectedVoice = currentVoice,
+                    fetchedVoices = fetchedVoices,
+                    hasMore = nextVoicePageToken != null,
+                    isLoading = fetchingVoices,
+                    isLoadingMore = loadingMoreVoices || loadingAllVoices,
+                    error = voiceFetchErr,
+                    selectedBorder = Color(0xFF4ADE80),
+                    onRetry = { triggerFetchVoices(loadMore = false) },
+                    onLoadMore = { triggerFetchVoices(loadMore = true) },
+                    onLoadAllForSearch = { triggerLoadAllVoicesForSearch() },
+                    onSelect = { picked ->
+                        val cfg = koraSettings.config.value
+                        koraSettings.save(cfg.apiKey, cfg.model, picked, cfg.customPrompt)
+                        currentVoice = picked
+                        showVoiceDialog = false
+                        if (active || callState == CallState.Connecting) {
+                            com.example.kora.live.VoiceCallSession.reconnect(callCtx, koraSettings.config.value)
+                        }
+                    },
+                    onDismiss = { showVoiceDialog = false },
+                )
+            }
+
+            // Properly bounded middle area — centered avatar matching screenshot proportion
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -496,47 +567,78 @@ fun VoiceCallScreen(
             ) {
                 if (!showTranscript) {
                     Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 26.dp)
-                            .size(296.dp)
-                            .clip(CircleShape)
-                            .drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { CircleShape },
-                                effects = {
-                                    vibrancy()
-                                    blur(18.dp.toPx())
-                                },
-                                onDrawSurface = { drawRect(Color(0xFF1D1D21).copy(alpha = 0.58f)) },
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                            .drawBehind {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            glowColor.copy(alpha = if (speaking) 0.30f else 0.14f),
-                                            Color.Transparent,
-                                        ),
-                                        center = Offset(size.width * 0.5f, size.height * 0.48f),
-                                        radius = size.maxDimension * 0.56f,
-                                    ),
-                                    center = Offset(size.width * 0.5f, size.height * 0.48f),
-                                    radius = size.maxDimension * 0.56f,
-                                )
-                            },
-                        contentAlignment = Alignment.BottomCenter,
+                        modifier = Modifier.size(238.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        MikoMeshAvatar(
-                            speaking = speaking,
-                            audioLevel = level,
-                            expr = avatarExpr,
-                            motion = motionId,
-                            motionTrigger = motionTrigger.toInt(),
+                        // Entire circular glass medallion rotates ONLY while user or agent is speaking.
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(start = 18.dp, end = 18.dp, top = 16.dp),
+                                .graphicsLayer {
+                                    rotationZ = ringDeg
+                                    alpha = ringAlpha
+                                }
+                                .clip(CircleShape)
+                                .drawBehind {
+                                    // Soft rotating conic sheen inside the full circle background
+                                    drawCircle(
+                                        brush = Brush.sweepGradient(
+                                            colors = listOf(
+                                                Color(0xFFF0C97E).copy(alpha = 0.28f),
+                                                Color.White.copy(alpha = 0.16f),
+                                                Color(0xFF0A0A0E).copy(alpha = 0.18f),
+                                                Color(0xFF38BDF8).copy(alpha = 0.22f),
+                                                Color(0xFF0A0A0E).copy(alpha = 0.18f),
+                                                Color(0xFFF0C97E).copy(alpha = 0.28f),
+                                            ),
+                                        ),
+                                        radius = size.minDimension * 0.5f,
+                                    )
+                                    // Crisp outer rotating border ring
+                                    val stroke = 2.4.dp.toPx()
+                                    drawCircle(
+                                        brush = Brush.sweepGradient(
+                                            colors = listOf(
+                                                Color.White.copy(alpha = 0.90f),
+                                                Color(0xFFF0C97E).copy(alpha = 0.70f),
+                                                Color.White.copy(alpha = 0.10f),
+                                                Color(0xFF38BDF8).copy(alpha = 0.55f),
+                                                Color.White.copy(alpha = 0.10f),
+                                                Color.White.copy(alpha = 0.90f),
+                                            ),
+                                        ),
+                                        radius = (size.minDimension - stroke) * 0.5f,
+                                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                                    )
+                                },
                         )
+                        Box(
+                            modifier = Modifier
+                                .size(226.dp)
+                                .clip(CircleShape)
+                                .drawBackdrop(
+                                    backdrop = backdrop,
+                                    shape = { CircleShape },
+                                    effects = {
+                                        vibrancy()
+                                        blur(12.dp.toPx())
+                                    },
+                                    onDrawSurface = { drawRect(Color(0xFF1D1D21).copy(alpha = 0.42f)) },
+                                )
+                                .border(0.8.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            MikoMeshAvatar(
+                                speaking = speaking,
+                                audioLevel = level,
+                                expr = avatarExpr,
+                                motion = motionId,
+                                motionTrigger = motionTrigger.toInt(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 14.dp, end = 14.dp, top = 12.dp),
+                            )
+                        }
                     }
                 } else if (transcript.isEmpty()) {
                     Text(
@@ -647,18 +749,39 @@ fun VoiceCallScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            // Iconic 2x3 Liquid Glass circular control grid
+            // Bottom 2x3 Liquid Glass controls wrapped in one real Liquid Glass card
+            val controlCardShape = RoundedCornerShape(38.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 28.dp)
-                    .padding(bottom = 34.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp)
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { controlCardShape },
+                        effects = {
+                            vibrancy()
+                            blur(8.dp.toPx())
+                            lens(refractionHeight = 14.dp.toPx(), refractionAmount = 22.dp.toPx(), depthEffect = true)
+                        },
+                        onDrawSurface = { drawRect(Color.White.copy(alpha = 0.10f)) },
+                    )
+                    .border(
+                        0.9.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.45f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.25f),
+                            ),
+                        ),
+                        controlCardShape,
+                    )
+                    .clip(controlCardShape)
+                    .padding(horizontal = 18.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     LiquidGlassCallButton(
                         backdrop = backdrop,
                         icon = if (speaker) KoraIcons.Sound else KoraIcons.Mute,
@@ -681,10 +804,7 @@ fun VoiceCallScreen(
                         onClick = onToggleMute,
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     LiquidGlassCallButton(
                         backdrop = backdrop,
                         icon = ScanIcon,
@@ -697,8 +817,8 @@ fun VoiceCallScreen(
                         icon = KoraIcons.HangUp,
                         label = "End",
                         active = false,
-                        tintColor = Color(0xFFFF3B30).copy(alpha = 0.88f),
-                        iconSize = 31.dp,
+                        tintColor = Color(0xFFEE2748).copy(alpha = 0.92f),
+                        iconSize = 30.dp,
                         onClick = onEndCall,
                     )
                     LiquidGlassCallButton(
@@ -708,6 +828,103 @@ fun VoiceCallScreen(
                         active = typing,
                         onClick = { typing = !typing },
                     )
+                }
+            }
+        }
+        // Real Liquid Glass 3-dot menu overlay (same window = true live wallpaper blur & lens refraction!)
+        if (showCallMenu) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { detectTapGestures { showCallMenu = false } },
+            )
+            val menuShape = RoundedCornerShape(26.dp)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 76.dp, end = 16.dp)
+                    .size(width = 238.dp, height = androidx.compose.ui.unit.Dp.Unspecified)
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { menuShape },
+                        effects = {
+                            vibrancy()
+                            blur(8.dp.toPx())
+                            lens(refractionHeight = 12.dp.toPx(), refractionAmount = 20.dp.toPx(), depthEffect = true)
+                        },
+                        onDrawSurface = { drawRect(Color.White.copy(alpha = 0.12f)) },
+                    )
+                    .border(
+                        0.9.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.50f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.28f),
+                            ),
+                        ),
+                        menuShape,
+                    )
+                    .clip(menuShape)
+                    .padding(vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showCallMenu = false
+                            triggerFetchLiveModels()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KoraIcons.Spark, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Column {
+                        Text("Switch model", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            currentLiveModel.substringAfterLast('/'),
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            showCallMenu = false
+                            if (fetchedVoices.isEmpty()) triggerFetchVoices(loadMore = false)
+                            else showVoiceDialog = true
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KoraIcons.Sound, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Column {
+                        Text("Change voice", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text(currentVoice, color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                    }
                 }
             }
         }
@@ -728,6 +945,19 @@ private fun LiquidGlassCallButton(
     var rawDrag by remember { mutableStateOf(Offset.Zero) }
 
     val maxPull = 96f
+    val idleTransition = rememberInfiniteTransition(label = "btn-idle-$label")
+    val idleScale by idleTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.86f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 1650 + ((label.hashCode() and 0x3) * 240),
+                easing = androidx.compose.animation.core.FastOutSlowInEasing,
+            ),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "btn-idle-scale-$label",
+    )
     // Instant finger-tracking during drag; crisp single-spring snap-back on release (zero double-lag).
     val dragSpec = if (pressed) {
         spring<Offset>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1800f)
@@ -808,6 +1038,9 @@ private fun LiquidGlassCallButton(
                     .graphicsLayer {
                         translationX = smoothDrag.x * 0.22f
                         translationY = smoothDrag.y * 0.22f
+                        val s = if (pressed) 1.04f else idleScale
+                        scaleX = s
+                        scaleY = s
                     }
                     .requiredSize(width = btnW, height = btnH)
                     .drawBackdrop(
@@ -842,5 +1075,105 @@ private fun LiquidGlassCallButton(
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Normal,
         )
+    }
+}
+
+@Composable
+private fun LiquidGlassTopButton(
+    backdrop: Backdrop,
+    icon: ImageVector,
+    contentDescription: String,
+    baseSize: androidx.compose.ui.unit.Dp = 54.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 26.dp,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    var rawDrag by remember { mutableStateOf(Offset.Zero) }
+    val maxPull = 72f
+    val idleTransition = rememberInfiniteTransition(label = "top-btn-idle-$contentDescription")
+    val idleScale by idleTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.86f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 1800 + ((contentDescription.hashCode() and 0x3) * 240),
+                easing = androidx.compose.animation.core.FastOutSlowInEasing,
+            ),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "top-btn-idle-scale-$contentDescription",
+    )
+    val dragSpec = if (pressed) {
+        spring<Offset>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1800f)
+    } else {
+        spring<Offset>(dampingRatio = 0.78f, stiffness = 420f)
+    }
+    val smoothDrag by animateOffsetAsState(targetValue = rawDrag, animationSpec = dragSpec, label = "top-glass-drag")
+    val pullX = (smoothDrag.x / maxPull).coerceIn(-1f, 1f)
+    val pullY = (smoothDrag.y / maxPull).coerceIn(-1f, 1f)
+    val btnW = (baseSize.value + kotlin.math.abs(pullX) * 20f - kotlin.math.abs(pullY) * 6f).dp
+    val btnH = (baseSize.value + kotlin.math.abs(pullY) * 20f - kotlin.math.abs(pullX) * 6f).dp
+    val rimBrush = Brush.linearGradient(
+        listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.30f)),
+    )
+    Box(
+        modifier = modifier
+            .size(baseSize)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                        rawDrag = Offset.Zero
+                    },
+                    onTap = { onClick() },
+                )
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { pressed = true },
+                    onDragEnd = {
+                        pressed = false
+                        rawDrag = Offset.Zero
+                    },
+                    onDragCancel = {
+                        pressed = false
+                        rawDrag = Offset.Zero
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val nx = (rawDrag.x + dragAmount.x * 0.80f).coerceIn(-maxPull, maxPull)
+                        val ny = (rawDrag.y + dragAmount.y * 0.80f).coerceIn(-maxPull, maxPull)
+                        rawDrag = Offset(nx, ny)
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    translationX = smoothDrag.x * 0.22f
+                    translationY = smoothDrag.y * 0.22f
+                }
+                .requiredSize(width = btnW, height = btnH)
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(14.dp.toPx())
+                        lens(refractionHeight = 12.dp.toPx(), refractionAmount = 20.dp.toPx(), depthEffect = true)
+                    },
+                    onDrawSurface = { drawRect(Color.White.copy(alpha = 0.16f)) },
+                )
+                .border(width = 0.9.dp, brush = rimBrush, shape = CircleShape)
+                .clip(CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(iconSize))
+        }
     }
 }

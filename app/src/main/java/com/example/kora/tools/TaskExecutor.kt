@@ -80,6 +80,7 @@ object TaskExecutor {
         val customProvider = ExecutorProviderSettings.activeConfig(ctx)
         var providerUsed = customProvider?.let { "${it.name}/${it.model}" } ?: "Gemini (default)"
         val providersUsed = linkedSetOf<String>()
+        var fallbackReason = ""
         val startedAtMs = System.currentTimeMillis()
         val baseTools = ExecutorProviderSettings.executorToolsSchema()
         val mcpTools = com.example.kora.mcp.McpClientManager.openAiToolSchemas()
@@ -139,7 +140,7 @@ object TaskExecutor {
             AgentHudOverlay.show(ctx, "Goal ($step): thinking...")
             val nativeCall = if (customProvider != null) {
                 val started = System.currentTimeMillis()
-                kotlinx.coroutines.withTimeoutOrNull(18_000L) {
+                kotlinx.coroutines.withTimeoutOrNull(45_000L) {
                     ExecutorProviderSettings.nextToolTurn(
                         config = customProvider,
                         messages = compactConversation(conversation),
@@ -153,6 +154,11 @@ object TaskExecutor {
                         "decision2",
                         "nextToolTurn OK (${customProvider.name}/${customProvider.model}, ${it.name}, ${System.currentTimeMillis() - started}ms)",
                     )
+                } ?: run {
+                    val reason = ExecutorProviderSettings.lastFailureReason.ifBlank { "${customProvider.name}: timeout (45s)" }
+                    fallbackReason = reason
+                    KoraLog.warn("executor", "Fallback from ${customProvider.name}/${customProvider.model} -> Gemini: $reason")
+                    null
                 }
             } else null
 
@@ -312,7 +318,11 @@ object TaskExecutor {
             providerUsed = providerUsed,
             goal = goal,
             steps = trace.size,
-            reason = if (verifiedDone) doneSummary.ifEmpty { "Completed" } else failureReason,
+            reason = when {
+                verifiedDone && fallbackReason.isNotEmpty() -> "${doneSummary.ifEmpty { "Completed" }} (fallback: $fallbackReason)"
+                verifiedDone -> doneSummary.ifEmpty { "Completed" }
+                else -> failureReason
+            },
             durationMs = System.currentTimeMillis() - startedAtMs,
             trace = uiTrace,
             providersUsed = providersUsed.toList(),
@@ -329,6 +339,7 @@ object TaskExecutor {
         return buildJsonObject {
             put("ok", verifiedDone)
             put("provider_used", providerUsed)
+            if (fallbackReason.isNotEmpty()) put("fallback_reason", fallbackReason)
             put("goal", goal)
             put("steps_taken", trace.size)
             put("stopped_by_user", stoppedByUser)

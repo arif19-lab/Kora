@@ -61,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -242,7 +243,15 @@ fun HomeScreen(
                     },
             ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        when {
+                            showPlusSheet -> Modifier.blur(10.dp)
+                            menuExpanded -> Modifier.blur(4.dp)
+                            else -> Modifier
+                        },
+                    ),
             ) {
                 // Exact Kora 3-pill floating glass header: [Menu + New]  [Kora]  [Handset + Horizontal More]
                 val glassBg = if (chatColors.isDark) Color(0xFF1A1A1D) else Color(0xFFFFFFFF)
@@ -311,32 +320,78 @@ fun HomeScreen(
                         DropdownMenu(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
-                            containerColor = chatColors.surface,
+                            offset = androidx.compose.ui.unit.DpOffset(x = 0.dp, y = 10.dp),
+                            shape = RoundedCornerShape(26.dp),
+                            border = null,
+                            shadowElevation = 12.dp,
+                            containerColor = if (chatColors.isDark) Color(0xFF303030) else Color.White,
+                            modifier = Modifier.width(226.dp),
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Phone Control", color = chatColors.ink) },
-                                leadingIcon = { Icon(KoraIcons.Phone, null, tint = chatColors.ink, modifier = Modifier.size(20.dp)) },
+                            @Composable
+                            fun MenuRow(
+                                label: String,
+                                icon: androidx.compose.ui.graphics.vector.ImageVector,
+                                iconTint: Color = if (chatColors.isDark) Color.White else Color(0xFF1A1A1D),
+                                textColor: Color = if (chatColors.isDark) Color.White else Color(0xFF1A1A1D),
+                                badgeBg: Color = if (chatColors.isDark) Color(0xFF414141) else Color(0xFFF1F2F4),
+                                onClick: () -> Unit,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(onClick = onClick)
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(badgeBg),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+                                    }
+                                    Text(
+                                        text = label,
+                                        color = textColor,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(6.dp))
+                            MenuRow(
+                                label = "Phone Control",
+                                icon = KoraIcons.Phone,
                                 onClick = {
                                     menuExpanded = false
                                     onOpenPhoneControl()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text("Settings", color = chatColors.ink) },
-                                leadingIcon = { Icon(KoraIcons.Gear, null, tint = chatColors.ink, modifier = Modifier.size(20.dp)) },
+                            MenuRow(
+                                label = "Settings",
+                                icon = KoraIcons.Gear,
                                 onClick = {
                                     menuExpanded = false
                                     onOpenSettings()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text("Clear chat", color = chatColors.bad) },
-                                leadingIcon = { Icon(KoraIcons.Trash, null, tint = chatColors.bad, modifier = Modifier.size(20.dp)) },
+                            MenuRow(
+                                label = "Clear chat",
+                                icon = KoraIcons.Trash,
+                                iconTint = chatColors.bad,
+                                textColor = chatColors.bad,
+                                badgeBg = if (chatColors.isDark) Color(0xFF3B2A2A) else Color(0xFFFEECEC),
                                 onClick = {
                                     menuExpanded = false
                                     onNewChat()
                                 },
                             )
+                            Spacer(Modifier.height(6.dp))
                         }
                     }
                 }

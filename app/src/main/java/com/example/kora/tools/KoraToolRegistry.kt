@@ -50,7 +50,7 @@ object KoraToolRegistry {
 
     private val allSpecs: List<ToolSpec> =
         ScreenTools.specs + SystemTools.specs + ShizukuSystemTools.specs + PlanTools.specs +
-            LockTaskTools.specs + TaskExecutor.specs +
+            LockTaskTools.specs + TaskExecutor.specs + AgentTaskBridge.specs +
             listOf(endCallSpec, openCallModeSpec, visualScanSpec, stopScanSpec, hudControlSpec)
 
     val toolNames: Set<String> = allSpecs.map { it.name }.toSet()
@@ -386,6 +386,9 @@ object KoraToolRegistry {
             "device_status" -> ToolOutcome(ShizukuSystemTools.deviceStatus())
             "app_details" -> ToolOutcome(ShizukuSystemTools.appDetails(com.example.kora.KoraApp.instance, args))
             "shizuku_shell" -> ToolOutcome(ShizukuSystemTools.runSafeShell(args))
+            "task_status" -> ToolOutcome(AgentTaskBridge.status(args))
+            "cancel_task" -> ToolOutcome(AgentTaskBridge.cancel(args))
+            "read_task_result" -> ToolOutcome(AgentTaskBridge.readResult(args))
             else -> {
                 if (service == null) {
                     ToolOutcome(
@@ -437,6 +440,7 @@ object KoraToolRegistry {
                         "swipe" -> ToolOutcome(ScreenTools.swipe(service, runtime, args))
                         "wait_for_element" -> ToolOutcome(ScreenTools.waitForElement(service, runtime, args))
                         "execute_goal" -> ToolOutcome(TaskExecutor.runGoal(service, runtime, args))
+                        "dispatch_task" -> ToolOutcome(AgentTaskBridge.dispatch(service, runtime, args))
                         "system_action" -> {
                             val res = SystemTools.systemAction(service, runtime, args)
                             val act = (args["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content

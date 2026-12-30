@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -226,6 +230,28 @@ fun GeminiModelScreen(
         )
         val subtleBorder = if (c.isDark) Color.White.copy(alpha = 0.10f) else Color(0x18000000)
 
+        val execProviderKeys by com.example.kora.core.ExecutorProviderSettings.providerKeys.collectAsState()
+        val geminiExecModel by com.example.kora.core.ExecutorProviderSettings.geminiExecutorModel.collectAsState()
+        var showExecModelsDialog by remember { mutableStateOf(false) }
+        var execFetchedModels by remember(execCfg.baseUrl) { mutableStateOf<List<com.example.kora.core.ExecutorProviderSettings.ModelInfo>>(emptyList()) }
+        var loadingExecModels by remember { mutableStateOf(false) }
+        var probingExecAuto by remember { mutableStateOf(false) }
+        var execModelsErr by remember { mutableStateOf("") }
+        var execModelsSearch by remember { mutableStateOf("") }
+        var execFreeOnly by remember { mutableStateOf(false) }
+
+        val execTargetName = execCfg.name.ifBlank { "Gemini" }
+        val execTargetBaseUrl = if (execCfg.active && execCfg.baseUrl.isNotBlank()) {
+            execCfg.baseUrl
+        } else {
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        }
+        val execTargetApiKey = if (execCfg.active) {
+            execCfg.apiKey.ifBlank { execProviderKeys[execTargetName.trim().lowercase()].orEmpty() }
+        } else {
+            config.apiKey.trim()
+        }
+
         // 1. Hero Provider Card
         Column(
             modifier = Modifier
@@ -288,37 +314,46 @@ fun GeminiModelScreen(
                     }
                 }
 
-                // Live status badge
+                // Match the Switch model button's exact corner radius & glassy surface
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background((if (keySet) okColor else c.warn).copy(alpha = 0.12f))
-                        .border(1.dp, (if (keySet) okColor else c.warn).copy(alpha = 0.28f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(cardBg)
+                        .border(1.dp, Color.White, RoundedCornerShape(13.dp))
+                        .clickable { showKeyDialog = true }
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.5.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
                             .background(if (keySet) okColor else c.warn),
                     )
                     Text(
-                        text = if (keySet) "Ready" else "Key needed",
-                        color = if (keySet) okColor else c.warn,
-                        fontSize = 11.sp,
+                        text = if (keySet) "Gemini key" else "Add key",
+                        color = if (keySet) c.ink else c.warn,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,
                     )
+                    if (keySet) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Rounded.Key,
+                            contentDescription = "Change Gemini key",
+                            tint = c.ink2,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                 }
             }
 
             val execShortModel = if (execCfg.active && execCfg.model.isNotBlank()) {
                 execCfg.model.substringAfterLast('/').removeSuffix(":free")
             } else {
-                "Gemini"
+                geminiExecModel.removePrefix("gemini-")
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -350,7 +385,7 @@ fun GeminiModelScreen(
                         .padding(top = 4.dp)
                         .width(1.dp)
                         .height(34.dp)
-                        .background(subtleBorder),
+                        .background(if (c.isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.20f)),
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -375,9 +410,10 @@ fun GeminiModelScreen(
                 }
             }
 
-            // Balanced 2-button action row
+            // Balanced 2-button action row: Left = Live Switch model, Right = Executor Switch model
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -387,31 +423,6 @@ fun GeminiModelScreen(
                         .clip(RoundedCornerShape(13.dp))
                         .background(cardBg)
                         .border(1.dp, subtleBorder, RoundedCornerShape(13.dp))
-                        .clickable { showKeyDialog = true },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    Icon(
-                        KoraIcons.Link,
-                        contentDescription = null,
-                        tint = if (keySet) c.ink else c.warn,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = if (keySet) "API key set" else "Add API key",
-                        color = if (keySet) c.ink else c.warn,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(accentTint)
                         .clickable { triggerFetchModels() },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -420,25 +431,550 @@ fun GeminiModelScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 1.8.dp,
-                            color = Color.White,
+                            color = c.ink,
                         )
                     } else {
                         Icon(
                             KoraIcons.Spark,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = c.ink,
                             modifier = Modifier.size(14.dp),
                         )
                     }
                     Text(
                         text = if (isFetchingModels) "Fetching..." else "Switch model",
-                        color = Color.White,
+                        color = c.ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(26.dp)
+                        .background(if (c.isDark) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.20f)),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(cardBg)
+                        .border(1.dp, subtleBorder, RoundedCornerShape(13.dp))
+                        .clickable {
+                            showExecModelsDialog = true
+                            if (execFetchedModels.isEmpty() && !loadingExecModels) {
+                                loadingExecModels = true
+                                execModelsErr = ""
+                                scope.launch {
+                                    val res = com.example.kora.core.ExecutorProviderSettings.fetchModels(
+                                        execTargetBaseUrl,
+                                        execTargetApiKey,
+                                    )
+                                    loadingExecModels = false
+                                    res.onSuccess { list ->
+                                        execFetchedModels = list.sortedBy { it.id }
+                                    }.onFailure { err ->
+                                        execModelsErr = err.message ?: "Failed to load models"
+                                    }
+                                }
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (loadingExecModels) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 1.8.dp,
+                            color = c.ink,
+                        )
+                    } else {
+                        Icon(
+                            KoraIcons.Spark,
+                            contentDescription = null,
+                            tint = c.ink,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    Text(
+                        text = if (loadingExecModels) "Fetching..." else "Switch model",
+                        color = c.ink,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                     )
                 }
             }
+        }
+
+        // Default Gemini executor model selector (2 quick chips + live Google "More" picker)
+        var showAllGeminiExecDialog by remember { mutableStateOf(false) }
+        var showBrainInfoDialog by remember { mutableStateOf<String?>(null) } // "executor" | "decision2"
+        var allGeminiExecModels by remember { mutableStateOf<List<com.example.kora.core.ExecutorProviderSettings.ModelInfo>>(emptyList()) }
+        var loadingGeminiExec by remember { mutableStateOf(false) }
+        var geminiExecErr by remember { mutableStateOf("") }
+        var geminiExecSearch by remember { mutableStateOf("") }
+        val quickGeminiModels = remember(geminiExecModel) {
+            (listOf(geminiExecModel) + com.example.kora.core.ExecutorProviderSettings.geminiExecutorQuickModels)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(2)
+        }
+        GroupLabel("Default Gemini executor")
+        com.example.kora.ui.components.GroupCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Runs first on Gemini; falls back only if the selected model fails.",
+                    color = c.ink3,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    quickGeminiModels.forEach { opt ->
+                        val selected = geminiExecModel == opt
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) Color.White else pillBg)
+                                .border(
+                                    androidx.compose.foundation.BorderStroke(
+                                        if (selected) 1.dp else 0.8.dp,
+                                        if (selected) Color.White else c.hair,
+                                    ),
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable {
+                                    com.example.kora.core.ExecutorProviderSettings.setGeminiExecutorModel(ctx, opt)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = opt.removePrefix("gemini-"),
+                                color = if (selected) Color(0xFF111114) else c.ink2,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pillBg)
+                            .border(
+                                androidx.compose.foundation.BorderStroke(0.8.dp, c.accent.copy(alpha = 0.45f)),
+                                RoundedCornerShape(10.dp),
+                            )
+                            .clickable {
+                                showAllGeminiExecDialog = true
+                                if (allGeminiExecModels.isEmpty() && !loadingGeminiExec) {
+                                    loadingGeminiExec = true
+                                    geminiExecErr = ""
+                                    scope.launch {
+                                        val res = com.example.kora.core.ExecutorProviderSettings.fetchModels(
+                                            "https://generativelanguage.googleapis.com/v1beta/openai",
+                                            config.apiKey.trim(),
+                                        )
+                                        loadingGeminiExec = false
+                                        res.onSuccess { list ->
+                                            allGeminiExecModels = list.sortedBy { it.id }
+                                        }.onFailure { err ->
+                                            geminiExecErr = err.message ?: "Failed to load Google models"
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "More…",
+                            color = c.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            com.example.kora.ui.components.ListRow(
+                icon = KoraIcons.Spark,
+                title = "Executor model",
+                iconBg = Color(0xFF8B5CF6).copy(alpha = 0.16f),
+                iconTint = Color(0xFF8B5CF6),
+                onClick = { showBrainInfoDialog = "executor" },
+            ) {
+                KoraStyleSwitch(
+                    checked = execCfg.allowExecutor,
+                    onCheckedChange = { com.example.kora.core.ExecutorProviderSettings.setAllowExecutor(ctx, it) },
+                )
+            }
+            com.example.kora.ui.components.ListRow(
+                icon = KoraIcons.Shield,
+                title = "Decision2 model",
+                iconBg = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                iconTint = Color(0xFFF59E0B),
+                onClick = { showBrainInfoDialog = "decision2" },
+            ) {
+                KoraStyleSwitch(
+                    checked = execCfg.allowDecision2,
+                    onCheckedChange = { com.example.kora.core.ExecutorProviderSettings.setAllowDecision2(ctx, it) },
+                )
+            }
+        }
+        if (showBrainInfoDialog != null) {
+            val isExec = showBrainInfoDialog == "executor"
+            val enabledNow = if (isExec) execCfg.allowExecutor else execCfg.allowDecision2
+            val activeModelLabel = if (isExec) {
+                if (execCfg.active && execCfg.model.isNotBlank()) "${execCfg.name} / ${execCfg.model.substringAfterLast('/')}"
+                else "Gemini / $geminiExecModel"
+            } else {
+                com.example.kora.accessibility.Decision2Client.MODEL
+            }
+            val details = if (isExec) {
+                listOf(
+                    "Runs multi-step device goals and Home Chat tool calls.",
+                    "Uses your selected Provider model first, then falls back cleanly to Gemini if needed.",
+                    "Streams live thinking and reports full step traces back to the Live voice brain.",
+                )
+            } else {
+                listOf(
+                    "Fast Yes/No and probability judge running alongside automation.",
+                    "Filters urgent notifications and verifies whether goals are genuinely completed.",
+                    "Helps locate screen elements and detect stuck or loading screens quickly.",
+                )
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showBrainInfoDialog = null },
+                containerColor = cardBg,
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isExec) "Executor model" else "Decision2 model",
+                            color = c.ink,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (enabledNow) "Enabled" else "Off",
+                            color = if (enabledNow) okColor else c.warn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background((if (enabledNow) okColor else c.warn).copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("Active engine", color = c.ink3, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                            Text(activeModelLabel, color = c.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        details.forEach { line ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("•", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(line, color = c.ink2, fontSize = 12.5.sp, lineHeight = 17.sp)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showBrainInfoDialog = null }) {
+                        Text("Close", color = c.accent)
+                    }
+                },
+            )
+        }
+        if (showAllGeminiExecDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showAllGeminiExecDialog = false },
+                containerColor = cardBg,
+                title = { Text("All Google models", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = geminiExecSearch,
+                            onValueChange = { geminiExecSearch = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = c.ink, fontSize = 13.sp),
+                            cursorBrush = SolidColor(c.accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            decorationBox = { inner ->
+                                if (geminiExecSearch.isEmpty()) Text("Search Google models…", color = c.ink3, fontSize = 13.sp)
+                                inner()
+                            },
+                        )
+                        when {
+                            loadingGeminiExec -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
+                                Text("Loading models from Google…", color = c.ink3, fontSize = 12.5.sp)
+                            }
+                            geminiExecErr.isNotBlank() -> Text(geminiExecErr, color = c.warn, fontSize = 12.sp)
+                            else -> {
+                                val filtered = allGeminiExecModels.filter { m ->
+                                    geminiExecSearch.isBlank() || m.id.contains(geminiExecSearch.trim(), ignoreCase = true)
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    filtered.forEach { m ->
+                                        val cleanId = m.id.removePrefix("models/")
+                                        val selected = geminiExecModel == cleanId
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (selected) accentTint.copy(alpha = 0.14f) else Color.Transparent)
+                                                .clickable {
+                                                    com.example.kora.core.ExecutorProviderSettings.setGeminiExecutorModel(ctx, cleanId)
+                                                    showAllGeminiExecDialog = false
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = cleanId,
+                                                color = if (selected) accentTint else c.ink,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (selected) {
+                                                Text("Selected", color = accentTint, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showAllGeminiExecDialog = false }) {
+                        Text("Close", color = c.accent)
+                    }
+                },
+            )
+        }
+        if (showExecModelsDialog) {
+            val execAutoBest = remember(execFetchedModels) {
+                com.example.kora.core.ExecutorProviderSettings.pickBestModel(execFetchedModels)
+            }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showExecModelsDialog = false },
+                containerColor = cardBg,
+                title = {
+                    Text(
+                        text = "${if (execCfg.active) execTargetName else "Gemini"} models",
+                        color = c.ink,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = execModelsSearch,
+                                onValueChange = { execModelsSearch = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = c.ink, fontSize = 13.sp),
+                                cursorBrush = SolidColor(c.accent),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pillBg)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                decorationBox = { inner ->
+                                    if (execModelsSearch.isEmpty()) Text("Search models…", color = c.ink3, fontSize = 13.sp)
+                                    inner()
+                                },
+                            )
+                            if (execFetchedModels.any { it.isFree }) {
+                                Text(
+                                    text = "Free",
+                                    color = if (execFreeOnly) okColor else c.ink2,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (execFreeOnly) okColor.copy(alpha = 0.16f) else pillBg)
+                                        .clickable { execFreeOnly = !execFreeOnly }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                        when {
+                            loadingExecModels -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.accent)
+                                Text("Loading models…", color = c.ink3, fontSize = 12.5.sp)
+                            }
+                            execModelsErr.isNotBlank() -> Text(execModelsErr, color = c.warn, fontSize = 12.sp)
+                            else -> {
+                                val filtered = execFetchedModels.filter { m ->
+                                    (!execFreeOnly || m.isFree) &&
+                                        (execModelsSearch.isBlank() || m.id.contains(execModelsSearch.trim(), ignoreCase = true))
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (execAutoBest != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(accentTint.copy(alpha = 0.12f))
+                                                .clickable {
+                                                    if (!probingExecAuto) {
+                                                        probingExecAuto = true
+                                                        execModelsErr = ""
+                                                        scope.launch {
+                                                            val res = com.example.kora.core.ExecutorProviderSettings.pickWorkingBestModel(
+                                                                execTargetBaseUrl, execTargetApiKey, execFetchedModels,
+                                                            )
+                                                            probingExecAuto = false
+                                                            res.onSuccess { (best, _) ->
+                                                                val cleanId = best.id.removePrefix("models/")
+                                                                if (execCfg.active) {
+                                                                    com.example.kora.core.ExecutorProviderSettings.save(
+                                                                        ctx, execTargetName, execTargetBaseUrl, execTargetApiKey, cleanId,
+                                                                    )
+                                                                } else {
+                                                                    com.example.kora.core.ExecutorProviderSettings.setGeminiExecutorModel(ctx, cleanId)
+                                                                }
+                                                                showExecModelsDialog = false
+                                                            }.onFailure { err ->
+                                                                execModelsErr = err.message ?: "No working model found"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = if (probingExecAuto) "Testing top models…" else "Auto best (verified)",
+                                                color = accentTint,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (probingExecAuto) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.8.dp, color = accentTint)
+                                            }
+                                        }
+                                    }
+                                    filtered.forEach { m ->
+                                        val cleanId = m.id.removePrefix("models/")
+                                        val currentId = if (execCfg.active) execCfg.model else geminiExecModel
+                                        val selected = currentId == cleanId
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (selected) okColor.copy(alpha = 0.14f) else Color.Transparent)
+                                                .clickable {
+                                                    if (execCfg.active) {
+                                                        com.example.kora.core.ExecutorProviderSettings.save(
+                                                            ctx, execTargetName, execTargetBaseUrl, execTargetApiKey, cleanId,
+                                                        )
+                                                    } else {
+                                                        com.example.kora.core.ExecutorProviderSettings.setGeminiExecutorModel(ctx, cleanId)
+                                                    }
+                                                    showExecModelsDialog = false
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = cleanId,
+                                                color = if (selected) okColor else c.ink,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (selected) {
+                                                Text("Active", color = okColor, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showExecModelsDialog = false }) {
+                        Text("Close", color = c.accent)
+                    }
+                },
+            )
         }
 
         // Executor Provider entry moved inside Model screen
@@ -842,7 +1378,7 @@ private fun ApiKeyDialog(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(pillBg)
                             .clickable {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -857,7 +1393,7 @@ private fun ApiKeyDialog(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(pillBg)
                             .clickable { visible = !visible }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -869,10 +1405,60 @@ private fun ApiKeyDialog(
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (c.isDark) Color(0xFFE5E7EB) else Color(0xFF1C1C1E))
                         .clickable { onSave(draft) }
                         .padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.6.dp)
+                    .background(if (c.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.accent.copy(alpha = if (c.isDark) 0.12f else 0.08f))
+                    .border(
+                        androidx.compose.foundation.BorderStroke(0.6.dp, c.accent.copy(alpha = 0.28f)),
+                        RoundedCornerShape(10.dp),
+                    )
+                    .clickable {
+                        runCatching {
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse("https://aistudio.google.com/apikey"),
+                            )
+                            context.startActivity(intent)
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Need a Gemini API key?",
+                        color = c.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "aistudio.google.com/apikey",
+                        color = c.accent,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "Get key →",
+                    color = c.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }
@@ -880,7 +1466,7 @@ private fun ApiKeyDialog(
 }
 
 @Composable
-private fun ModelPickerDialog(
+internal fun ModelPickerDialog(
     selectedModel: String,
     fetchedModels: List<GeminiModelInfo>,
     isLoading: Boolean,
@@ -1047,7 +1633,7 @@ private fun ModelPickerDialog(
 }
 
 @Composable
-private fun VoicePickerDialog(
+internal fun VoicePickerDialog(
     apiKey: String,
     selectedVoice: String,
     fetchedVoices: List<GeminiVoiceInfo>,

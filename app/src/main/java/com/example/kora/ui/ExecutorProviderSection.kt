@@ -72,6 +72,9 @@ fun ExecutorProviderRow(onClick: () -> Unit) {
         icon = Icons.Rounded.Hub,
         title = "Provider",
         subtitle = "Executor: ${cfg.summary}",
+        first = true,
+        iconBg = androidx.compose.ui.graphics.Color(0xFF0EA5E9).copy(alpha = 0.16f),
+        iconTint = androidx.compose.ui.graphics.Color(0xFF0EA5E9),
         onClick = onClick,
     ) {
         RowValue(
@@ -502,9 +505,24 @@ fun ProviderSettingsScreen(onBack: () -> Unit) {
                                     fetching = false
                                     res.onSuccess { list ->
                                         fetchedModels = list
-                                        if (list.isNotEmpty() && model.isBlank()) model = list.first().id
-                                        statusMsg = "Loaded ${list.size} models"
-                                        statusErr = false
+                                        val existingValid = model.isNotBlank() && list.any { it.id.equals(model, ignoreCase = true) }
+                                        if (!existingValid) {
+                                            statusMsg = "Testing top models..."
+                                            val probe = ExecutorProviderSettings.pickWorkingBestModel(baseUrl, effectiveApiKey, list)
+                                            probe.onSuccess { (best, ms) ->
+                                                model = best.id
+                                                val sec = String.format(java.util.Locale.US, "%.1fs", ms / 1000.0)
+                                                statusMsg = "Auto picked ${best.id.substringAfterLast('/')} · $sec"
+                                                statusErr = false
+                                            }.onFailure {
+                                                ExecutorProviderSettings.pickBestModel(list)?.let { best -> model = best.id }
+                                                statusMsg = "Loaded ${list.size} models (auto-test failed)"
+                                                statusErr = false
+                                            }
+                                        } else {
+                                            statusMsg = "Loaded ${list.size} models"
+                                            statusErr = false
+                                        }
                                         showModelPanel = true
                                     }.onFailure { err ->
                                         statusMsg = err.message ?: "Failed to fetch models"
@@ -616,35 +634,7 @@ fun ProviderSettingsScreen(onBack: () -> Unit) {
             }
         }
 
-        // 3. Engine Controls
-        GroupLabel("Model controls")
-        GroupCard {
-            ListRow(
-                icon = KoraIcons.Spark,
-                title = "Executor model",
-                subtitle = "Runs multi-step goals & reports trace to Live",
-                first = true,
-                onClick = { ExecutorProviderSettings.setAllowExecutor(ctx, !cfg.allowExecutor) },
-            ) {
-                KoraStyleSwitch(
-                    checked = cfg.allowExecutor,
-                    onCheckedChange = { ExecutorProviderSettings.setAllowExecutor(ctx, it) },
-                )
-            }
-            ListRow(
-                icon = KoraIcons.Shield,
-                title = "Decision2 model",
-                subtitle = "Fast 4-fact screen analyzer & label resolver",
-                onClick = { ExecutorProviderSettings.setAllowDecision2(ctx, !cfg.allowDecision2) },
-            ) {
-                KoraStyleSwitch(
-                    checked = cfg.allowDecision2,
-                    onCheckedChange = { ExecutorProviderSettings.setAllowDecision2(ctx, it) },
-                )
-            }
-        }
-
-        // 4. Last Run History Card
+        // 3. Last Run History Card
         GroupLabel("Last executor status")
         GroupCard {
             val run = lastRun

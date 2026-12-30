@@ -369,10 +369,9 @@ object HomeChatSession {
         val custom = ExecutorProviderSettings.activeConfig(ctx)
         val geminiKey = KoraSettings(ctx).config.value.apiKey.trim()
         val geminiCandidates = if (geminiKey.isNotEmpty()) {
-            listOf(
-                ExecutorProviderSettings.geminiOpenAiConfig(geminiKey, "gemini-2.5-flash"),
-                ExecutorProviderSettings.geminiOpenAiConfig(geminiKey, "gemini-flash-lite-latest"),
-            )
+            val preferred = ExecutorProviderSettings.geminiExecutorModel.value.ifBlank { "gemini-2.5-flash" }
+            val ordered = (listOf(preferred) + ExecutorProviderSettings.geminiExecutorQuickModels).distinct()
+            ordered.map { ExecutorProviderSettings.geminiOpenAiConfig(geminiKey, it) }
         } else emptyList()
 
         if (custom == null && geminiCandidates.isEmpty()) {
@@ -420,6 +419,10 @@ object HomeChatSession {
             }
 
             if (turn == null) {
+                if (custom != null) {
+                    val reason = ExecutorProviderSettings.lastFailureReason.ifBlank { "${custom.name}: timeout or empty response" }
+                    KoraLog.warn("chat", "Fallback from ${custom.name}/${custom.model} -> Gemini: $reason")
+                }
                 _liveThinking.value = ""
                 _liveReply.value = ""
                 for (g in geminiCandidates) {
@@ -471,9 +474,10 @@ object HomeChatSession {
             when (turn) {
                 is ExecutorProviderSettings.ChatTurnResult.Text -> {
                     val reply = turn.text.ifBlank { "Done." }
+                    val attrReply = if (fellBack) "[Executed by $usedProvider, fallback from ${custom?.name}/${custom?.model}]\n$reply" else reply
                     conversation += buildJsonObject {
                         put("role", "assistant")
-                        put("content", reply)
+                        put("content", attrReply)
                     }
                     append("agent", reply, thinking = turn.thinking, model = shortModel)
                     ExecutorProviderSettings.recordLastRun(
@@ -481,13 +485,13 @@ object HomeChatSession {
                         providerUsed = usedProvider,
                         goal = "Chat: ${userText.take(70)}",
                         steps = maxOf(1, trace.size),
-                        reason = if (fellBack) "Fallback from ${custom?.name} (key/credits/cooldown)" else "Chat reply OK",
+                        reason = if (fellBack) "Fallback from ${custom?.name}: ${ExecutorProviderSettings.lastFailureReason.ifBlank { "error/cooldown" }}" else "Chat reply OK",
                         durationMs = System.currentTimeMillis() - startedAtMs,
                         trace = trace,
                         providersUsed = providersUsed,
                     )
                     com.example.kora.core.PersonalMemory.extractFromTurnAsync(ctx, userText, reply)
-                    if (usedHud) AgentHudOverlay.complete(ctx, "Done")
+                    if (usedHud) AgentHudOverlay.complete(ctx, if (shortModel.isNotEmpty()) "Done · $shortModel" else "Done")
                     KoraLog.warn("chat", "reply OK ($usedProvider, step=$step)")
                     return
                 }
@@ -511,7 +515,7 @@ object HomeChatSession {
                             trace = trace,
                             providersUsed = providersUsed,
                         )
-                        if (usedHud) AgentHudOverlay.complete(ctx, "Done")
+                        if (usedHud) AgentHudOverlay.complete(ctx, if (shortModel.isNotEmpty()) "Done · $shortModel" else "Done")
                         return
                     }
                     val isMcpTool = tool.startsWith("mcp__")

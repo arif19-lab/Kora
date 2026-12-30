@@ -30,6 +30,7 @@ import kotlinx.serialization.json.put
 object PersonalMemory {
     const val PREFS = "kora_mcp_memory"
     const val KEY_ENTRIES = "entries"
+    private const val KEY_USER_CLEARED = "user_cleared"
     private const val BACKUP_REL_PATH = "Documents/Kora/"
     private const val BACKUP_NAME = "kora_personal_memory.json"
     private const val BACKUP_ABS_PATH = "/sdcard/Documents/Kora/kora_personal_memory.json"
@@ -55,8 +56,9 @@ object PersonalMemory {
             if (loaded) return
             loaded = true
             val local = readPrefs(appCtx)
+            val userCleared = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_USER_CLEARED, false)
             _entries.value = local
-            if (local.isEmpty()) {
+            if (local.isEmpty() && !userCleared) {
                 bgScope.launch {
                     val restored = readBackup(appCtx)
                     if (restored.isNotEmpty() && _entries.value.isEmpty()) {
@@ -84,6 +86,8 @@ object PersonalMemory {
         val appCtx = context.applicationContext
         ensureLoaded(appCtx)
         if (_entries.value.isNotEmpty()) return
+        val cleared = appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_USER_CLEARED, false)
+        if (cleared) return
         bgScope.launch {
             val restored = readBackup(appCtx)
             if (restored.isNotEmpty() && _entries.value.isEmpty()) {
@@ -108,7 +112,7 @@ object PersonalMemory {
             val firstKey = next.keys.firstOrNull() ?: break
             next.remove(firstKey)
         }
-        persist(context, next)
+        persist(context, next, userCleared = false)
         return true
     }
 
@@ -117,13 +121,13 @@ object PersonalMemory {
         val key = rawKey.trim()
         val next = _entries.value.toMutableMap()
         val removed = next.remove(key) != null
-        if (removed) persist(context, next)
+        if (removed) persist(context, next, userCleared = next.isEmpty())
         return removed
     }
 
     fun clear(context: Context) {
         ensureLoaded(context)
-        persist(context, emptyMap())
+        persist(context, emptyMap(), userCleared = true)
     }
 
     /** Compact prompt block auto-injected into Gemini Live, HomeChat & Executor. */
@@ -286,17 +290,21 @@ STRICT RULES:
                 .getString(KEY_ENTRIES, "").orEmpty(),
         )
 
-    private fun persist(context: Context, map: Map<String, String>) {
+    private fun persist(context: Context, map: Map<String, String>, userCleared: Boolean = false) {
         val appCtx = context.applicationContext
         _entries.value = map
         val raw = encodeMap(map)
         appCtx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_ENTRIES, raw).apply()
-        bgScope.launch { writeBackup(appCtx, raw) }
+            .edit()
+            .putString(KEY_ENTRIES, raw)
+            .putBoolean(KEY_USER_CLEARED, userCleared)
+            .apply()
+        bgScope.launch { writeBackup(appCtx, raw, clearFile = map.isEmpty()) }
     }
 
-    /** Writes a plain JSON backup under Documents/Kora/ so memories survive app reinstall. */
-    private fun writeBackup(context: Context, rawJson: String) {
+    /** Writes (or clears) the plain JSON backup under Documents/Kora/ using MediaStore, direct File, and Shizuku fallback so edits/deletes always persist across reinstalls. */
+    private suspend fun writeBackup(context: Context, rawJson: String, clearFile: Boolean = false) {
+        var wroteMediaStore = false
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
@@ -309,21 +317,56 @@ STRICT RULES:
                     null,
                 )?.use { cur -> if (cur.moveToFirst()) cur.getLong(0) else null }
 
-                val uri = if (existingId != null) {
-                    ContentUris.withAppendedId(collection, existingId)
-                } else {
-                    val cv = ContentValues().apply {
-                        put(MediaStore.MediaColumns.DISPLAY_NAME, BACKUP_NAME)
-                        put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, BACKUP_REL_PATH)
+                if (clearFile) {
+                    if (existingId != null) {
+                        resolver.delete(ContentUris.withAppendedId(collection, existingId), null, null)
+                        wroteMediaStore = true
                     }
-                    resolver.insert(collection, cv)
-                } ?: return
-                resolver.openOutputStream(uri, "wt")?.use { it.write(rawJson.toByteArray(Charsets.UTF_8)) }
+                } else {
+                    val uri = if (existingId != null) {
+                        ContentUris.withAppendedId(collection, existingId)
+                    } else {
+                        val cv = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, BACKUP_NAME)
+                            put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, BACKUP_REL_PATH)
+                        }
+                        resolver.insert(collection, cv)
+                    }
+                    if (uri != null) {
+                        resolver.openOutputStream(uri, "wt")?.use { it.write(rawJson.toByteArray(Charsets.UTF_8)) }
+                        wroteMediaStore = existingId != null
+                    }
+                }
             } else {
                 val f = File(BACKUP_ABS_PATH)
-                f.parentFile?.mkdirs()
-                f.writeText(rawJson, Charsets.UTF_8)
+                if (clearFile) {
+                    f.delete()
+                } else {
+                    f.parentFile?.mkdirs()
+                    f.writeText(rawJson, Charsets.UTF_8)
+                }
+                wroteMediaStore = true
+            }
+        }
+        // Always mirror edits/deletes/clears via Shizuku when available so an older-UID file
+        // from before a reinstall is never left stale and resurrected on next launch.
+        if (ShizukuHelper.status.value.ready) {
+            if (clearFile) {
+                ShizukuHelper.runCommand("rm -f $BACKUP_ABS_PATH")
+            } else {
+                val b64 = android.util.Base64.encodeToString(rawJson.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
+                ShizukuHelper.runCommand("mkdir -p /sdcard/Documents/Kora && printf '%s' '$b64' | base64 -d > $BACKUP_ABS_PATH")
+            }
+        } else if (!wroteMediaStore) {
+            runCatching {
+                val f = File(BACKUP_ABS_PATH)
+                if (clearFile) {
+                    if (f.exists()) f.delete()
+                } else if (f.canWrite() || f.parentFile?.canWrite() == true) {
+                    f.parentFile?.mkdirs()
+                    f.writeText(rawJson, Charsets.UTF_8)
+                }
             }
         }
     }
