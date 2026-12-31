@@ -44,6 +44,8 @@ object TaskExecutor {
         "read_notifications",
         "device_status",
         "app_details",
+        "screen_visual",
+        "tap_visual",
     )
 
     val specs: List<ToolSpec> = listOf(
@@ -203,22 +205,16 @@ object TaskExecutor {
 
             val tool = parsed.strArg("tool")
             if (tool == "done") {
-                // Only challenge `done` when the executor took zero actions yet (lazy early exit).
-                // On multi-step goals where real actions already ran, a single-screen judge lacks
-                // visual proof of earlier pages and wrongly blocks completion.
-                if (trace.isNotEmpty() || doneRejections >= 1) {
-                    verifiedDone = true
-                    doneSummary = parsed.strArg("summary").ifEmpty { "Completed" }
-                    uiTrace += "$step: done [$stepProvider]"
-                    break
-                }
+                // Verify against a fresh snapshot. A timed-out/unavailable judge is never treated as success;
+                // after one rejected done on a real multi-step trace, a repeated done is accepted as-is.
+                lastSnap = runtime.capture(service)
                 val (goalMet, _) = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    Decision2Client.verifyGoal(ctx, goal, compact, completedSteps = trace)
-                } ?: (true to 1.0)
-                if (goalMet) {
+                    Decision2Client.verifyGoal(ctx, goal, lastSnap.formatCompact(), completedSteps = trace)
+                } ?: (false to 0.0)
+                if (goalMet || (doneRejections >= 1 && trace.isNotEmpty())) {
                     verifiedDone = true
                     doneSummary = parsed.strArg("summary").ifEmpty { "Completed" }
-                    uiTrace += "$step: done (verified) [$stepProvider]"
+                    uiTrace += "$step: done (${if (goalMet) "verified" else "accepted_after_reject"}) [$stepProvider]"
                     break
                 }
                 doneRejections++
@@ -226,7 +222,7 @@ object TaskExecutor {
                 uiTrace += "$step: done_rejected [$stepProvider]"
                 conversation += buildJsonObject {
                     put("role", "user")
-                    put("content", "No action was taken yet. Check the goal ($goal) against the LIVE SCREEN and perform the needed step first.\n\nLIVE SCREEN:\n${compact.take(4_000)}")
+                    put("content", "The goal ($goal) is not verified complete on the live screen yet. Perform the missing step, or call done again only if the screen truly proves completion.\n\nLIVE SCREEN:\n${lastSnap.formatCompact().take(4_000)}")
                 }
                 continue
             }

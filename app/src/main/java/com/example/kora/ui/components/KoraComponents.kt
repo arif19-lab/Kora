@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -209,9 +210,9 @@ fun ListRow(
             }
         }
         Row(
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier.padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             content = trailing,
         )
     }
@@ -269,7 +270,15 @@ fun RowValue(text: String, tone: ValueTone = ValueTone.Plain) {
         ValueTone.Bad -> c.bad
         ValueTone.Link -> c.accent
     }
-    Text(text = text, color = color, fontSize = 14.5.sp, fontWeight = FontWeight.Normal)
+    Text(
+        text = text,
+        color = color,
+        fontSize = 14.5.sp,
+        fontWeight = FontWeight.Normal,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 150.dp),
+    )
 }
 
 @Composable

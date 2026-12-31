@@ -54,7 +54,7 @@ data class ScreenSnapshot(
             append(if (e.role.isNotEmpty()) "${e.role}: " else "")
             append("\"${e.label}\"")
             if (flags.isNotEmpty()) append(" [$flags]")
-            append(" (${e.positionTag})")
+            append(" bounds=[${e.bounds.left},${e.bounds.top},${e.bounds.right},${e.bounds.bottom}] (${e.positionTag})")
             appendLine()
         }
     }.trimEnd()

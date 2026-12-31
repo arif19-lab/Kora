@@ -2,7 +2,6 @@ package com.example.kora.mcp
 
 import android.content.Context
 import android.util.Base64
-import com.example.kora.core.ExecutorProviderSettings
 import com.example.kora.core.KeystoreKeyCipher
 import com.example.kora.core.KoraLog
 import com.example.kora.tools.KoraToolRegistry
@@ -20,8 +19,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -117,7 +116,11 @@ object KoraMcpServer {
                 KoraLog.warn("mcp-srv", "Started on ${if (s.localOnly) "127.0.0.1" else "0.0.0.0"}:${s.port}/mcp")
                 while (!sock.isClosed) {
                     val client = runCatching { sock.accept() }.getOrNull() ?: break
-                    scope.launch { handleClient(client) }
+                    scope.launch {
+                        runCatching { handleClient(client) }.onFailure { e ->
+                            KoraLog.warn("mcp-srv", "Client error: ${e.message}")
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 if (serverSocket != null) {
@@ -178,18 +181,19 @@ object KoraMcpServer {
     private suspend fun handleClient(socket: Socket) {
         socket.use { sock ->
             sock.soTimeout = 15_000
-            val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+            val input = sock.getInputStream()
             val out = sock.getOutputStream()
-            val requestLine = reader.readLine() ?: return
+            val requestLine = readHttpLine(input) ?: return
             val parts = requestLine.split(" ")
             val method = parts.getOrNull(0).orEmpty()
             val path = parts.getOrNull(1).orEmpty()
 
             val headers = mutableMapOf<String, String>()
-            var line: String?
-            while (reader.readLine().also { line = it } != null && !line.isNullOrEmpty()) {
-                val idx = line!!.indexOf(':')
-                if (idx > 0) headers[line!!.substring(0, idx).trim().lowercase()] = line!!.substring(idx + 1).trim()
+            var line = readHttpLine(input)
+            while (!line.isNullOrEmpty()) {
+                val idx = line.indexOf(':')
+                if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                line = readHttpLine(input)
             }
 
             // Auth check
@@ -206,7 +210,7 @@ object KoraMcpServer {
                     put("name", "Kora MCP Server")
                     put("status", "ok")
                     put("endpoint", endpointUrl())
-                    put("tools", ExecutorProviderSettings.executorToolsSchema().size - 1)
+                    put("tools", KoraToolRegistry.specs().size)
                 }.toString()
                 writeHttp(out, 200, "OK", info)
                 return
@@ -216,15 +220,12 @@ object KoraMcpServer {
                 return
             }
 
-            val contentLength = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 1_000_000) ?: 0
-            val bodyChars = CharArray(contentLength)
-            var readTotal = 0
-            while (readTotal < contentLength) {
-                val n = reader.read(bodyChars, readTotal, contentLength - readTotal)
-                if (n <= 0) break
-                readTotal += n
+            val bodyBytes = readHttpBody(input, headers)
+            if (bodyBytes == null) {
+                writeHttp(out, 400, "Bad Request", """{"jsonrpc":"2.0","error":{"code":-32700,"message":"Malformed or oversized request body"}}""")
+                return
             }
-            val body = String(bodyChars, 0, readTotal)
+            val body = String(bodyBytes, Charsets.UTF_8)
             val req = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
             if (req == null) {
                 writeHttp(out, 400, "Bad Request", """{"jsonrpc":"2.0","error":{"code":-32700,"message":"Invalid JSON"}}""")
@@ -258,19 +259,11 @@ object KoraMcpServer {
                 }
                 "tools/list" -> {
                     val mcpTools = buildJsonArray {
-                        ExecutorProviderSettings.executorToolsSchema().forEach { el ->
-                            val fn = (el as? JsonObject)?.get("function") as? JsonObject ?: return@forEach
-                            val name = (fn["name"] as? JsonPrimitive)?.content.orEmpty()
-                            if (name.isEmpty() || name == "done") return@forEach
-                            val desc = (fn["description"] as? JsonPrimitive)?.content.orEmpty()
-                            val paramsSchema = fn["parameters"] as? JsonObject ?: buildJsonObject {
-                                put("type", "object")
-                                put("properties", buildJsonObject {})
-                            }
+                        KoraToolRegistry.specs().forEach { spec ->
                             add(buildJsonObject {
-                                put("name", name)
-                                put("description", desc)
-                                put("inputSchema", paramsSchema)
+                                put("name", spec.name)
+                                put("description", spec.description)
+                                put("inputSchema", spec.toJsonSchema())
                             })
                         }
                     }
@@ -297,6 +290,13 @@ object KoraMcpServer {
                                     put("type", "text")
                                     put("text", outcome.response.toString())
                                 })
+                                outcome.imageBase64Jpeg?.takeIf { it.isNotEmpty() }?.let { img ->
+                                    add(buildJsonObject {
+                                        put("type", "image")
+                                        put("data", img)
+                                        put("mimeType", "image/jpeg")
+                                    })
+                                }
                             })
                         })
                     }.toString()
@@ -365,4 +365,60 @@ object KoraMcpServer {
         }
         "127.0.0.1"
     }.getOrDefault("127.0.0.1")
+}
+
+internal const val MAX_MCP_BODY_BYTES = 1_000_000
+
+/** Reads one CRLF/LF-terminated HTTP line as raw bytes (so binary/multibyte bodies are never desynced). */
+internal fun readHttpLine(input: InputStream): String? {
+    val buf = ByteArrayOutputStream()
+    while (true) {
+        val b = input.read()
+        if (b == -1) return if (buf.size() == 0) null else buf.toString("UTF-8")
+        if (b == '\n'.code) break
+        if (b != '\r'.code) buf.write(b)
+    }
+    return buf.toString("UTF-8")
+}
+
+/** Reads a raw HTTP body by Content-Length bytes (UTF-8 safe) or Transfer-Encoding: chunked. */
+internal fun readHttpBody(input: InputStream, headers: Map<String, String>, maxBytes: Int = MAX_MCP_BODY_BYTES): ByteArray? {
+    val chunked = headers["transfer-encoding"]?.lowercase()?.contains("chunked") == true
+    if (chunked) {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val sizeLine = readHttpLine(input) ?: return null
+            val size = sizeLine.substringBefore(';').trim().toIntOrNull(16) ?: return null
+            if (size < 0) return null
+            if (size == 0) {
+                while (true) {
+                    val trailer = readHttpLine(input) ?: break
+                    if (trailer.isEmpty()) break
+                }
+                break
+            }
+            if (out.size() + size > maxBytes) return null
+            val chunk = ByteArray(size)
+            var off = 0
+            while (off < size) {
+                val n = input.read(chunk, off, size - off)
+                if (n <= 0) return null
+                off += n
+            }
+            out.write(chunk)
+            readHttpLine(input) // trailing CRLF after chunk data
+        }
+        return out.toByteArray()
+    }
+    val rawLen = headers["content-length"]?.trim()
+    val len = if (rawLen.isNullOrEmpty()) 0 else rawLen.toIntOrNull() ?: return null
+    if (len < 0 || len > maxBytes) return null
+    val body = ByteArray(len)
+    var off = 0
+    while (off < len) {
+        val n = input.read(body, off, len - off)
+        if (n <= 0) return null
+        off += n
+    }
+    return body
 }

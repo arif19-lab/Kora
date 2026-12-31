@@ -1110,55 +1110,52 @@ object ExecutorProviderSettings {
         }
     }
 
-    /** OpenAI-compatible function-calling schema so toolcall-only models work natively . */
+    /**
+     * OpenAI-compatible function-calling schema so toolcall-only models work natively.
+     * Parameter schemas come from KoraToolRegistry specs (single source of truth) so the
+     * Executor, Gemini, and MCP server can never drift from the real tool handlers.
+     */
     fun executorToolsSchema(): JsonArray {
-        fun fn(name: String, desc: String, props: Map<String, String>, required: List<String> = emptyList()) = buildJsonObject {
+        fun fn(name: String, desc: String) = buildJsonObject {
             put("type", "function")
             put("function", buildJsonObject {
+                val spec = com.example.kora.tools.KoraToolRegistry.spec(name)
                 put("name", name)
-                put("description", desc)
-                put("parameters", buildJsonObject {
-                    put("type", "object")
-                    put("properties", buildJsonObject {
-                        props.forEach { (k, v) ->
-                            put(k, buildJsonObject {
-                                put("type", if (k == "submit") "boolean" else if (k == "timeout_seconds") "integer" else if (k == "targets") "array" else "string")
-                                put("description", v)
-                                if (k == "targets") {
-                                    put("items", buildJsonObject { put("type", "string") })
-                                }
-                            })
-                        }
-                    })
-                    if (required.isNotEmpty()) {
-                        put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
-                    }
-                })
+                put("description", spec?.description?.takeIf { it.isNotBlank() } ?: desc)
+                put(
+                    "parameters",
+                    spec?.toJsonSchema() ?: buildJsonObject {
+                        put("type", "object")
+                        put("properties", buildJsonObject {})
+                    },
+                )
             })
         }
         return buildJsonArray {
-            add(fn("open_app", "Open app", mapOf("name" to "App name"), listOf("name")))
-            add(fn("close_app", "Close app", mapOf("name" to "App name"), listOf("name")))
-            add(fn("list_apps", "List installed apps", emptyMap()))
-            add(fn("screen_look", "Read live screen", emptyMap()))
-            add(fn("press", "Tap element", mapOf("number" to "Index", "expected_label" to "Label"), listOf("expected_label")))
-            add(fn("press_sequence", "Tap elements in order", mapOf("targets" to "Labels"), listOf("targets")))
-            add(fn("tap_at", "Tap normalized coords", mapOf("x" to "0..1", "y" to "0..1"), listOf("x", "y")))
-            add(fn("type_text", "Type text", mapOf("text" to "Text", "submit" to "Submit"), listOf("text")))
-            add(fn("scroll", "Scroll screen", mapOf("direction" to "up/down/top/bottom"), listOf("direction")))
-            add(fn("swipe", "Swipe normalized coords", mapOf("x1" to "Start X", "y1" to "Start Y", "x2" to "End X", "y2" to "End Y"), listOf("x1", "y1", "x2", "y2")))
-            add(fn("wait_for_element", "Wait for label", mapOf("label" to "Label", "timeout_seconds" to "Max s"), listOf("label")))
-            add(fn("system_action", "System nav", mapOf("action" to "back/home/recents"), listOf("action")))
-            add(fn("device_control", "Toggle volume/brightness/wifi/bt/dnd/settings", mapOf("action" to "Action", "value" to "Optional"), listOf("action")))
-            add(fn("device_lock_state", "Check lock state", emptyMap()))
-            add(fn("unlock_device", "Unlock phone", mapOf("auto_relock" to "Relock after"), emptyList()))
-            add(fn("lock_device", "Lock phone", emptyMap()))
-            add(fn("read_notifications", "Read notifications", emptyMap()))
-            add(fn("device_status", "Read phone status", emptyMap()))
-            add(fn("task_status", "Check which exact model/provider ran the latest Executor task and its status", mapOf("task_id" to "Optional task id")))
-            add(fn("read_task_result", "Read the latest finished Executor task result", mapOf("task_id" to "Optional task id")))
-            add(fn("app_details", "Read app info", mapOf("name" to "App name"), listOf("name")))
-            add(fn("done", "Mark goal complete", mapOf("summary" to "Short summary"), listOf("summary")))
+            add(fn("open_app", "Open app"))
+            add(fn("close_app", "Close app"))
+            add(fn("list_apps", "List installed apps"))
+            add(fn("screen_look", "Read live screen"))
+            add(fn("screen_visual", "Capture annotated screenshot of the current screen"))
+            add(fn("tap_visual", "Tap an unlabeled visual target"))
+            add(fn("press", "Tap element"))
+            add(fn("press_sequence", "Tap elements in order"))
+            add(fn("tap_at", "Tap normalized 0..1000 coords"))
+            add(fn("type_text", "Type text"))
+            add(fn("scroll", "Scroll screen"))
+            add(fn("swipe", "Swipe normalized coords"))
+            add(fn("wait_for_element", "Wait for label"))
+            add(fn("system_action", "System nav"))
+            add(fn("device_control", "Toggle volume/brightness/wifi/bt/dnd/settings"))
+            add(fn("device_lock_state", "Check lock state"))
+            add(fn("unlock_device", "Unlock phone"))
+            add(fn("lock_device", "Lock phone"))
+            add(fn("read_notifications", "Read notifications"))
+            add(fn("device_status", "Read phone status"))
+            add(fn("task_status", "Check which exact model/provider ran the latest Executor task and its status"))
+            add(fn("read_task_result", "Read the latest finished Executor task result"))
+            add(fn("app_details", "Read app info"))
+            add(fn("done", "Mark goal complete"))
         }
     }
 

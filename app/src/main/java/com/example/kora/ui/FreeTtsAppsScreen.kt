@@ -45,10 +45,16 @@ import androidx.compose.ui.unit.sp
 import com.example.kora.core.AppAccessStore
 import com.example.kora.notifications.KoraNoticeInbox
 import com.example.kora.notifications.KoraProactiveNotifier
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.kora.ui.components.GroupCard
+import com.example.kora.ui.components.ListRow
 import com.example.kora.ui.components.PageScaffold
+import com.example.kora.ui.components.RowValue
+import com.example.kora.ui.components.ValueTone
+import com.example.kora.ui.theme.KoraIcons
 import com.example.kora.ui.theme.KoraUi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class FreeTtsAppItem(
@@ -62,6 +68,7 @@ fun FreeTtsAppsScreen(
     onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val c = KoraUi.colors
     val speakApps by KoraProactiveNotifier.speakApps.collectAsState()
     val blockedApps by AppAccessStore.blocked.collectAsState()
@@ -120,6 +127,10 @@ fun FreeTtsAppsScreen(
     }
 
     PageScaffold("Auto-read apps", onBack) {
+        // --- THIS PHONE / SYSTEM TEXT TO SPEECH CARD (MATCHING MIKA SCREENSHOTS) ---
+        com.example.kora.ui.components.SystemTtsCard()
+        Spacer(Modifier.height(14.dp))
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()

@@ -314,7 +314,7 @@ class KoraAccessibilityService : AccessibilityService() {
      * Ported from iCode PhoneInput: routes WebView/multiline directly through ACTION_PASTE
      * (so JS input events fire), verifies text arrival via refresh() readback, and never double-types.
      */
-    fun setTextOnFocused(text: String, submit: Boolean = false): Boolean {
+    fun setTextOnFocused(text: String): Boolean {
         val target = findFocusedEditable() ?: return false
         val inWeb = target.className?.toString()?.contains("WebView", ignoreCase = true) == true
         val allowSetText = !('\n' in text) && !(inWeb && target.isMultiLine) &&
@@ -340,10 +340,16 @@ class KoraAccessibilityService : AccessibilityService() {
             cm?.setPrimaryClip(ClipData.newPlainText("kora", text))
             applied = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         }
-        if (applied && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        }
         return applied
+    }
+
+    /** Dispatches Enter/Search to the focused editor; falls back to shell keyevent 66 when the IME action is rejected. */
+    suspend fun submitFocused(): Boolean {
+        val target = findFocusedEditable()
+        val imeAccepted = target != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        if (imeAccepted) return true
+        return com.example.kora.core.ShizukuHelper.runCommand("input keyevent 66").isSuccess
     }
 
     private fun findFocusedEditable(): AccessibilityNodeInfo? {

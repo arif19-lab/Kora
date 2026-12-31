@@ -23,6 +23,32 @@ data class ToolSpec(
     val description: String,
     val params: List<ParamSpec> = emptyList(),
 ) {
+    /** JSON Schema for MCP `inputSchema` and OpenAI-compatible function parameters (same source as Gemini). */
+    fun toJsonSchema(): JsonObject = buildJsonObject {
+        put("type", "object")
+        put(
+            "properties",
+            buildJsonObject {
+                params.forEach { p ->
+                    putJsonObject(p.name) {
+                        put("type", p.type.lowercase())
+                        put("description", p.description)
+                        if (p.enumValues.isNotEmpty()) {
+                            put("enum", JsonArray(p.enumValues.map { JsonPrimitive(it) }))
+                        }
+                        if (p.type == "ARRAY" && p.itemType != null) {
+                            putJsonObject("items") { put("type", p.itemType.lowercase()) }
+                        }
+                    }
+                }
+            },
+        )
+        val req = params.filter { it.required }.map { it.name }
+        if (req.isNotEmpty()) {
+            put("required", buildJsonArray { req.forEach { add(JsonPrimitive(it)) } })
+        }
+    }
+
     fun toGeminiDeclaration(): JsonObject = buildJsonObject {
         put("name", name)
         put("description", description)

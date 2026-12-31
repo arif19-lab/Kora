@@ -140,6 +140,14 @@ object AgentTaskBridge {
         val rec = synchronized(records) {
             if (requestedId.isNotEmpty()) records[requestedId] else lastRecord
         }
+        if (requestedId.isNotEmpty() && rec == null) {
+            return buildJsonObject {
+                put("ok", false)
+                put("error", "task_not_found")
+                put("task_id", requestedId)
+                put("note", "No task with this id exists. Omit task_id to read the latest task.")
+            }
+        }
         val lastReport = ExecutorProviderSettings.lastRun.value
         return buildJsonObject {
             put("ok", true)
@@ -185,9 +193,17 @@ object AgentTaskBridge {
         val offset = args.strArg("offset").toIntOrNull()?.coerceAtLeast(0) ?: 0
         val rec = synchronized(records) {
             if (requestedId.isNotEmpty()) records[requestedId] else lastRecord
-        } ?: return buildJsonObject {
-            put("ok", false)
-            put("error", "No task result available yet.")
+        }
+        if (rec == null) {
+            return buildJsonObject {
+                put("ok", false)
+                if (requestedId.isNotEmpty()) {
+                    put("error", "task_not_found")
+                    put("task_id", requestedId)
+                } else {
+                    put("error", "No task result available yet.")
+                }
+            }
         }
         val full = rec.resultJson
         if (full.isEmpty()) {

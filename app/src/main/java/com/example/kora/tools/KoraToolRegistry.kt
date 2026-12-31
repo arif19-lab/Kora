@@ -55,6 +55,12 @@ object KoraToolRegistry {
 
     val toolNames: Set<String> = allSpecs.map { it.name }.toSet()
 
+    private val specsByName: Map<String, ToolSpec> by lazy { allSpecs.associateBy { it.name } }
+
+    fun spec(name: String): ToolSpec? = specsByName[name]
+
+    fun specs(): List<ToolSpec> = allSpecs
+
     fun isTool(name: String): Boolean = name in toolNames || name.startsWith("mcp__")
 
     fun onLiveSnapshot(snap: com.example.kora.accessibility.ScreenSnapshot) {
@@ -77,6 +83,12 @@ object KoraToolRegistry {
             "EEEE, MMMM d, yyyy, hh:mm a z (XXX)",
             java.util.Locale.ENGLISH,
         ).format(java.util.Date())
+        val service = KoraAccessibilityService.instance
+        if (service != null) {
+            runCatching { runtime.capture(service) }
+        }
+        val currentSnap = runtime.lastSnapshot
+        val screenCompact = currentSnap?.formatCompact()?.ifBlank { null } ?: "Screen: no active items"
         val state = livePhoneState()
         val memory = com.example.kora.core.AppMemory.summaryForPrompt()
         val memoryBlock = if (memory.isNotEmpty()) "\n\n$memory" else ""
@@ -93,7 +105,8 @@ object KoraToolRegistry {
                 "and NEVER claim an action succeeded unless a tool result in THIS turn confirmed ok=true."
         }
         return "Current local device date & time: $localNow. ALWAYS use this local time and date (never UTC).\n" +
-            "Live phone state at call start: $state$memoryBlock$mcpBlock$autonomousRule\n\n$skillGuide"
+            "Live phone state at call start: $state\n" +
+            "SILENT PRE-FLIGHT BACKGROUND SCREEN SNAPSHOT:\n$screenCompact$memoryBlock$mcpBlock$autonomousRule\n\n$skillGuide"
     }
 
     /** Instant (<10ms) native Android snapshot so the agent knows almost everything about the phone before the first word. */
@@ -401,7 +414,7 @@ object KoraToolRegistry {
                 } else {
                     when (name) {
                         "screen_look", "screen_visual", "press", "tap_visual", "tap_at",
-                        "press_sequence", "type_text", "scroll", "swipe", "open_app" ->
+                        "press_sequence", "type_text", "press_type_submit", "scroll", "swipe", "open_app" ->
                             com.example.kora.overlay.KoraOrbOverlay.setIslandMode(true)
                     }
                     // Auto-show the live Agent HUD pill on every active UI/app action.
@@ -412,7 +425,7 @@ object KoraToolRegistry {
                             "press" -> "Tapping ${args.strArg("expected_label").ifEmpty { args.strArg("number") }}..."
                             "tap_visual", "tap_at" -> "Tapping screen..."
                             "press_sequence" -> "Running taps..."
-                            "type_text" -> "Typing text..."
+                            "type_text", "press_type_submit" -> "Typing text..."
                             "scroll" -> "Scrolling ${args.strArg("direction")}..."
                             "swipe" -> "Swiping..."
                             else -> null
@@ -436,6 +449,8 @@ object KoraToolRegistry {
                         "tap_at" -> ToolOutcome(ScreenTools.tapAt(service, runtime, args))
                         "press_sequence" -> ToolOutcome(ScreenTools.pressSequence(service, runtime, args))
                         "type_text" -> ToolOutcome(ScreenTools.typeText(service, runtime, args))
+                        "press_type_submit" -> ToolOutcome(ScreenTools.pressTypeSubmit(service, runtime, args))
+                        "find" -> ToolOutcome(ScreenTools.find(service, runtime, args))
                         "scroll" -> ToolOutcome(ScreenTools.scroll(service, runtime, args))
                         "swipe" -> ToolOutcome(ScreenTools.swipe(service, runtime, args))
                         "wait_for_element" -> ToolOutcome(ScreenTools.waitForElement(service, runtime, args))

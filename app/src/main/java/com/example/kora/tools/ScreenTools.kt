@@ -1,5 +1,6 @@
 package com.example.kora.tools
 
+import android.accessibilityservice.AccessibilityService
 import com.example.kora.accessibility.Decision2Client
 import com.example.kora.accessibility.KoraAccessibilityService
 import com.example.kora.accessibility.ScreenshotCapture
@@ -63,6 +64,15 @@ object ScreenTools {
             ),
         ),
         ToolSpec(
+            name = "press_type_submit",
+            description = "Single-turn fast pipeline: tap an input field by label/number, type text, and optionally press enter/search in one fast atomic action (~350ms). Use for search boxes, forms, alarms, or messaging fields.",
+            params = listOf(
+                ParamSpec("target", "STRING", "Input field #index or label to tap.", required = true),
+                ParamSpec("text", "STRING", "Text to type into the field.", required = true),
+                ParamSpec("submit", "BOOLEAN", "Press enter/search after typing (default true).", required = false),
+            ),
+        ),
+        ToolSpec(
             name = "scroll",
             description = "Scroll the current screen: up, down, left, right (single swipe), or top / bottom (auto-flings until the real top or bottom edge is reached).",
             params = listOf(
@@ -87,6 +97,14 @@ object ScreenTools {
             params = listOf(
                 ParamSpec("label", "STRING", "Text/button label to wait for (e.g. 'Open', 'Allow', 'Done', 'Continue').", required = true),
                 ParamSpec("timeout_seconds", "INTEGER", "Max seconds to wait (1 to 300, default 60).", required = false),
+            ),
+        ),
+        ToolSpec(
+            name = "find",
+            description = "Search and locate a target label on the current screen (automatically scrolling down if needed up to 3 times) in 1 single turn, returning the element's index, bounds, and screen location.",
+            params = listOf(
+                ParamSpec("label", "STRING", "Text or button label to find.", required = true),
+                ParamSpec("max_scrolls", "INTEGER", "Maximum scrolls (1 to 5, default 3).", required = false),
             ),
         ),
     )
@@ -155,6 +173,27 @@ object ScreenTools {
         if (target.isEmpty()) return runtime.incident("invalid_args", "Missing number/label", "Pass #index or label.")
 
         var (el, beforeSnap) = runtime.resolveElement(service, target, expected)
+
+        // Fast Back Alias: if target is "back", check for "Navigate up" / "Back" node, otherwise execute GLOBAL_ACTION_BACK instantly
+        if (target.lowercase() == "back" || expected.lowercase() == "back") {
+            val backEl = runtime.findByLabel(beforeSnap.elements, "Navigate up")
+                ?: runtime.findByLabel(beforeSnap.elements, "Back")
+            if (backEl != null) {
+                el = backEl
+            } else {
+                val globBack = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                val (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+                runtime.recordSuccess()
+                return buildJsonObject {
+                    put("ok", globBack)
+                    put("action", "back")
+                    put("method", "global_action_back")
+                    put("screen_changed", changed)
+                    put("app", afterSnap.packageName)
+                    put("screen", afterSnap.formatCompact())
+                }
+            }
+        }
         if (runtime.isDuplicateSubmitPress(beforeSnap.packageName, expected.ifEmpty { target })) {
             return buildJsonObject {
                 put("ok", true)
@@ -349,6 +388,18 @@ object ScreenTools {
             afterSnap = runtime.capture(service)
             retries++
         }
+        if (!changed && afterSnap.elements.isNotEmpty()) {
+            return buildJsonObject {
+                put("ok", false)
+                put("verified", false)
+                put("incident_category", "no_effect")
+                put("error", "Tapped '$label' at ($rawX, $rawY) but the screen did not change.")
+                put("tapped", label)
+                put("screen_changed", false)
+                put("app", afterSnap.packageName)
+                put("screen", afterSnap.formatCompact())
+            }
+        }
         runtime.recordSuccess()
         return buildJsonObject {
             put("ok", true)
@@ -458,7 +509,7 @@ object ScreenTools {
         val submit = args.boolArg("submit")
         if (text.isEmpty()) return runtime.incident("invalid_args", "Empty text", "Provide text to type.")
         val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
-        var ok = service.setTextOnFocused(text, submit)
+        var ok = service.setTextOnFocused(text)
         var autoFocused: String? = null
         if (!ok) {
             // Self-healing auto-focus: find an editable field or search bar on the live screen, tap it, and retry once.
@@ -468,13 +519,23 @@ object ScreenTools {
             if (candidate != null && service.clickElement(candidate)) {
                 autoFocused = candidate.label
                 runtime.awaitScreenSettled(service, live.signature, timeoutMs = 900L)
-                ok = service.setTextOnFocused(text, submit)
+                ok = service.setTextOnFocused(text)
             }
         }
         if (!ok) {
             return runtime.incident("no_input_field", "No editable field focused", "Tap the input field first, then call type_text.")
         }
-        var (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        // Settle the typed text first so submit verification only sees changes caused by submitting.
+        var (afterSnap, _) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        var submitted = false
+        var submitDispatched = false
+        if (submit) {
+            submitDispatched = service.submitFocused()
+            val settled = runtime.awaitScreenSettled(service, afterSnap.signature)
+            afterSnap = settled.first
+            submitted = submitDispatched && settled.second
+        }
+        val changed = afterSnap.signature != beforeSnap.signature
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
         while (afterSnap.elements.isEmpty() && retries < 2) {
@@ -483,17 +544,72 @@ object ScreenTools {
             retries++
         }
         runtime.recordSuccess()
-        if (submit) runtime.recordSubmitted(afterSnap.packageName)
+        if (submitted) runtime.recordSubmitted(afterSnap.packageName)
         return buildJsonObject {
             put("ok", true)
             put("typed", text)
-            put("submitted", submit)
+            put("submitted", submitted)
+            if (submit) put("submit_dispatched", submitDispatched)
             if (autoFocused != null) put("auto_focused", autoFocused)
             put("screen_changed", changed)
-            if (submit) {
+            if (submit && !submitted) {
+                put("submitted_verified", false)
+                put("note", "Text was typed, but submitting did not change the screen. Tap the Search/Enter/Go button or call press(...).")
+            } else if (submitted) {
+                put("submitted_verified", true)
                 put("note", "Already submitted. Do NOT tap Search/Enter again — read the results on screen.")
             }
             put("screen", afterSnap.formatCompact())
+        }
+    }
+
+    suspend fun pressTypeSubmit(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
+        val target = args.strArg("target").ifEmpty { args.strArg("number") }.ifEmpty { args.strArg("label") }
+        val text = args.strArg("text")
+        val submit = if (args.containsKey("submit")) args.boolArg("submit") else true
+        if (target.isEmpty() || text.isEmpty()) {
+            return runtime.incident("invalid_args", "Missing target or text", "Pass target='field name/number' and text='text to type'.")
+        }
+        val pressRes = press(service, runtime, buildJsonObject { put("number", target) })
+        if (pressRes["ok"]?.toString()?.lowercase() != "true") {
+            return pressRes
+        }
+        delay(120L)
+        return typeText(service, runtime, buildJsonObject {
+            put("text", text)
+            if (submit) put("submit", true)
+        })
+    }
+
+    suspend fun find(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
+        val label = args.strArg("label")
+        if (label.isEmpty()) return runtime.incident("invalid_args", "Missing label", "Pass label='target text/button'.")
+        val maxScrolls = (args.intArg("max_scrolls") ?: 3).coerceIn(1, 5)
+
+        var snap = runtime.lastSnapshot ?: runtime.capture(service)
+        var match = runtime.findByLabel(snap.elements, label)
+        var scrollsDone = 0
+
+        while (match == null && scrollsDone < maxScrolls) {
+            val scrollRes = scroll(service, runtime, buildJsonObject { put("direction", "down") })
+            scrollsDone++
+            snap = runtime.capture(service)
+            match = runtime.findByLabel(snap.elements, label)
+            if (scrollRes["ok"]?.toString() != "true" || snap.elements.isEmpty()) break
+        }
+
+        if (match == null) {
+            return runtime.incident("element_not_found", "Could not find '$label' after $scrollsDone scrolls", "Try another label or tap_visual.")
+        }
+        runtime.recordSuccess()
+        return buildJsonObject {
+            put("ok", true)
+            put("found", match.label)
+            put("index", match.index)
+            put("scrolls_done", scrollsDone)
+            put("bounds", "[${match.bounds.left},${match.bounds.top},${match.bounds.right},${match.bounds.bottom}]")
+            put("app", snap.packageName)
+            put("screen", snap.formatCompact())
         }
     }
 
@@ -518,7 +634,7 @@ object ScreenTools {
             val elapsedSec = ((System.currentTimeMillis() - startedAt) / 1_000L).toInt()
             com.example.kora.overlay.AgentHudOverlay.show(ctx, "Waiting for '$label' (${elapsedSec}s)...")
             val snap = runtime.capture(service)
-            val match = runtime.findByLabel(snap.elements, label)
+            val match = runtime.findByLabel(snap.elements, label, excludeEditable = true)
             if (match != null) {
                 runtime.recordSuccess()
                 com.example.kora.overlay.AgentHudOverlay.show(ctx, "Found '${match.label}'", autoHideMs = 1_500L)
@@ -554,11 +670,13 @@ object ScreenTools {
         if (dir == "top" || dir == "bottom") {
             val y1 = if (dir == "bottom") sh * 0.84f else sh * 0.20f
             val y2 = if (dir == "bottom") sh * 0.14f else sh * 0.84f
-            var prevSig = (runtime.lastSnapshot ?: runtime.capture(service)).signature
+            val startSig = (runtime.lastSnapshot ?: runtime.capture(service)).signature
+            var prevSig = startSig
             var count = 0
             var reachedEdge = false
             var sameCount = 0
-            for (step in 1..12) {
+            // 14 = 12 travel swipes + up to 2 unchanged swipes that confirm the real edge.
+            for (step in 1..14) {
                 val ok = service.swipe(cx, y1, cx, y2, 140L)
                 if (!ok) break
                 count++
@@ -576,7 +694,7 @@ object ScreenTools {
                 }
             }
             val finalSnap = runtime.capture(service)
-            val realChanged = finalSnap.signature != prevSig || count > 1
+            val realChanged = finalSnap.signature != startSig
             runtime.recordSuccess()
             return buildJsonObject {
                 put("ok", count > 0)

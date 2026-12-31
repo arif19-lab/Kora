@@ -2,6 +2,7 @@ package com.example.kora.tools
 
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
+import android.os.SystemClock
 import com.example.kora.KoraApp
 import com.example.kora.accessibility.KoraAccessibilityService
 import com.example.kora.core.ShizukuHelper
@@ -82,6 +83,16 @@ object LockTaskTools {
             if (res.activeMethods.isNotEmpty()) {
                 put("execution_log", buildJsonArray { res.activeMethods.forEach { add(JsonPrimitive(it)) } })
             }
+            if (!unlocked) {
+                val message = when (res.status) {
+                    "credential_kind_mismatch" ->
+                        "Saved credential type (${res.storedKind?.name ?: "unknown"}) does not match this phone's lock (${res.detectedKind?.name ?: "unknown"}). Re-save the correct credential in Kora Settings > Device Access."
+                    "credential_required" -> "No saved credential. Configure it in Kora Settings > Device Access."
+                    "unsupported_keyguard" -> "Could not reveal a credential field on the lockscreen. Wake the phone and retry, or check Kora's device access helper."
+                    else -> null
+                }
+                if (message != null) put("message", message)
+            }
             if (!unlocked && res.keyguardDiagnostics.isNotEmpty()) {
                 put("diagnostics", buildJsonArray { res.keyguardDiagnostics.forEach { add(JsonPrimitive(it)) } })
             }
@@ -106,9 +117,26 @@ object LockTaskTools {
                 method = "already_locked"
             }
         }
-        if (locked) relockPending = false
+        var verified = false
+        if (locked) {
+            relockPending = false
+            // Keyguard takes a moment to engage after GLOBAL_ACTION_LOCK_SCREEN; wait so an
+            // immediate unlock_device/device_lock_state never reads the stale unlocked state.
+            val access = KoraApp.instance.deviceAccess.access
+            val deadline = SystemClock.uptimeMillis() + 2_500L
+            while (true) {
+                val st = access.state().state
+                if (st != null && (st.keyguardShowing || !st.interactive)) {
+                    verified = true
+                    break
+                }
+                if (SystemClock.uptimeMillis() >= deadline) break
+                delay(120L)
+            }
+        }
         return buildJsonObject {
             put("ok", locked)
+            put("verified", verified)
             put("method", method)
             put("relock_pending", relockPending)
         }

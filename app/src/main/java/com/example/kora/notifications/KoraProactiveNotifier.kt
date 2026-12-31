@@ -278,31 +278,11 @@ object KoraProactiveNotifier {
     }
 
     private fun speakText(context: Context, spoken: String, utteranceId: String) {
-        val existing = tts
-        if (existing != null && ttsReady) {
-            applyBestVoice(existing, spoken)
-            val r = runCatching { existing.speak(spoken, TextToSpeech.QUEUE_ADD, null, utteranceId) }
-            if (r.getOrNull() != TextToSpeech.SUCCESS) KoraLog.warn("tts", "reuse speak=$r")
-            return
-        }
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            tts = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                    tts?.setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build(),
-                    )
-                    tts?.let { applyBestVoice(it, spoken) }
-                    val r = runCatching { tts?.speak(spoken, TextToSpeech.QUEUE_ADD, null, utteranceId) }
-                    if (r.getOrNull() != TextToSpeech.SUCCESS) KoraLog.warn("tts", "init speak=$r")
-                } else {
-                    KoraLog.warn("tts", "init failed status=$status")
-                }
-            }
-        }
+        val prefs = context.getSharedPreferences("kora_tts_prefs", Context.MODE_PRIVATE)
+        val engPkg = prefs.getString("selected_engine_pkg", "").orEmpty()
+        val voiceName = prefs.getString("selected_voice_name", "").orEmpty()
+        val speedRate = prefs.getString("speech_speed", "1.0")?.toFloatOrNull() ?: 1.0f
+        SystemTtsSpeaker.speak(context, spoken, engPkg, voiceName, speedRate)
     }
 
     /** Picks the highest-quality Google neural voice matching Bengali or English with natural pacing. */
@@ -489,7 +469,24 @@ object KoraProactiveNotifier {
         }
         // Otherwise respect Silent/Vibrate/DND and speak via Edge Neural TTS (Android TTS fallback).
         if (!canSpeakNow(context)) return
-        speakText(context, spoken, "kora_alert_${entry.timeMs}")
+        speakSample(context, spoken)
+    }
+
+    fun speakSample(context: Context, text: String, enginePackage: String = "") {
+        scope.launch(Dispatchers.Main) {
+            var ttsRef: TextToSpeech? = null
+            val listener = TextToSpeech.OnInitListener { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsRef?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sample_tts")
+                }
+            }
+            ttsRef = try {
+                if (enginePackage.isNotBlank()) TextToSpeech(context.applicationContext, listener, enginePackage)
+                else TextToSpeech(context.applicationContext, listener)
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 
     private fun postAlert(context: Context, entry: SavedNotice) {

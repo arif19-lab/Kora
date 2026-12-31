@@ -1,6 +1,7 @@
 package com.example.kora.tools
 
 import android.content.Context
+import com.example.kora.accessibility.KoraAccessibilityService
 import com.example.kora.core.ShizukuHelper
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -166,7 +167,7 @@ object ShizukuSystemTools {
             "night_light" -> runToggle(action, rawVal, on, off, "settings put secure night_display_activated ${if (on) "1" else "0"}")
             "haptic" -> runToggle(action, rawVal, on, off, "settings put system haptic_feedback_enabled ${if (on) "1" else "0"}")
             "screen_timeout" -> {
-                val sec = rawVal.toIntOrNull()?.coerceIn(15, 1800)
+                val sec = rawVal.toIntOrNull()?.takeIf { it in 15..1800 }
                     ?: return invalid("Pass value in seconds (15..1800) for screen_timeout.")
                 runCmd(action, "${sec}s", "settings put system screen_off_timeout ${sec * 1000}")
             }
@@ -181,10 +182,40 @@ object ShizukuSystemTools {
                 runCmd(action, mode, "cmd notification set_dnd $mode")
             }
             "expand_notifications" -> runCmd(action, "open", "cmd statusbar expand-notifications")
-            "expand_settings" -> runCmd(action, "open", "cmd statusbar expand-settings")
+            "expand_settings", "quick_settings" -> runCmd(action, "open", "cmd statusbar expand-settings")
             "collapse_shade" -> runCmd(action, "close", "cmd statusbar collapse")
+            "lock" -> {
+                val service = KoraAccessibilityService.instance
+                if (service != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+                } else {
+                    ShizukuHelper.runCommand("input keyevent 26")
+                }
+                buildJsonObject {
+                    put("ok", true)
+                    put("action", action)
+                }
+            }
+            "wake" -> {
+                val res = com.example.kora.KoraApp.instance.deviceAccess.access.wake()
+                buildJsonObject {
+                    put("ok", res.status == "awake")
+                    put("action", action)
+                    put("status", res.status)
+                }
+            }
+            "unlock" -> {
+                val res = com.example.kora.KoraApp.instance.deviceAccess.access.unlockLocal()
+                buildJsonObject {
+                    put("ok", res.status == "unlocked")
+                    put("action", action)
+                    put("status", res.status)
+                    put("performed_unlock", res.performedUnlock)
+                    put("credential_configured", res.credentialConfigured)
+                }
+            }
             "brightness" -> {
-                val pct = rawVal.toIntOrNull()?.coerceIn(0, 100)
+                val pct = rawVal.toIntOrNull()?.takeIf { it in 0..100 }
                     ?: return invalid("Pass value='0'..'100' for brightness.")
                 val displayDump = ShizukuHelper.runCommand("dumpsys display").getOrElse { return shizukuError(it) }
                 // ColorOS/OEM panels use ranges like 0..3262 or 0..4095 rather than 0..255.
@@ -203,7 +234,7 @@ object ShizukuSystemTools {
                 }
             }
             "volume" -> {
-                val pct = rawVal.toIntOrNull()?.coerceIn(0, 100)
+                val pct = rawVal.toIntOrNull()?.takeIf { it in 0..100 }
                     ?: return invalid("Pass value='0'..'100' for volume.")
                 val streamName = args.strArg("stream").lowercase().ifBlank { "media" }
                 val streamId = when (streamName) {
@@ -674,7 +705,7 @@ object ShizukuSystemTools {
     }
 
     suspend fun appDetails(context: Context, args: JsonObject): JsonObject {
-        val raw = args.strArg("app").trim()
+        val raw = args.strArg("app").ifEmpty { args.strArg("name") }.trim()
         if (raw.isEmpty()) return invalid("Pass an app name or package name.")
         val norm = raw.lowercase().replace(Regex("[^a-z0-9.]"), "")
         val pm = context.packageManager

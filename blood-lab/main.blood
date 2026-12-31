@@ -1,0 +1,350 @@
+/// Test tool layer for Kora (Blood). Does not change Kora itself.
+/// Talks to Kora's MCP server over HTTP and gives a model 3 compact tools:
+///   see  : current screen -> short state (app, can_tap labels, blocked labels)
+///   find : scroll until a text label is on screen
+///   do   : open=<app> | press=<text> | back | home  (act + verify + short state)
+namespace kora_tools
+
+const PORT: u16 = 8765
+
+/// Split an HTTP response into its body.
+pub fn http_body(raw: str) -> str {
+    let at = raw.find("\r\n\r\n") ?? raw.len()
+    if at + 4 > raw.len() { "" } else { raw[at + 4..].clone() }
+}
+
+/// Build the JSON-RPC body for tools/call.
+pub fn rpc_body(id: u64, name: str, args_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args_json}}"
+}
+
+/// Build the full HTTP POST request for the MCP endpoint.
+pub fn http_request(token: str, port: u16, body: str) -> str {
+    "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
+}
+
+/// Get the inner tool-result JSON text from an MCP envelope.
+pub fn tool_text_of(envelope: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(envelope)
+    let r = c.field("result")?
+    let content = r.field("content")?
+    let first = content.index(0)?
+    first.field("text")?.as_str()?
+}
+
+/// Send one HTTP POST and return the response body.
+pub fn post(port: u16, token: str, body: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let req = http_request(token, port, body)
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, req)?
+    let buf = std.bytes.Bytes.with_capacity(16384)
+    while std.sys.Net.recv_upto(fd, mut buf, 65536)? > 0 {}
+    let s = buf.to_str()?.clone()
+    http_body(s)
+}
+
+/// Call one Kora MCP tool and return its inner JSON result text.
+pub fn call_tool(port: u16, token: str, name: str, args_json: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let raw = post(port, token, rpc_body(9, name, args_json))?
+    tool_text_of(raw)?
+}
+
+pub fn field_str(json_text: str, key: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json_text)
+    c.str_or(key, "")?
+}
+
+pub fn lower_ascii(s: str) -> str {
+    std.text.ascii_lower_str(s)
+}
+
+/// Label part before any " · status" text.
+pub fn base_of(label: str) -> str {
+    let cut = label.find(" · ") ?? label.len()
+    label[0..cut].clone()
+}
+
+/// Does a list of strings contain this value?
+pub fn has_str(v: Vec<str>, x: str) -> bool {
+    for item in v {
+        if item == x { return true }
+    }
+    false
+}
+
+/// Read one screen text block: first line = app header, rest = compact state.
+pub fn state_text(app: str, screen: str) -> str {
+    let acts = Vec.new<str>()
+    let blocks = Vec.new<str>()
+    for line in screen.lines() {
+        let l = line.trim()
+        if !l.starts_with("#") || !l.contains("\"") { continue }
+        let sp = l.find(" ") ?? l.len()
+        if sp + 1 >= l.len() { continue }
+        let after = l[sp + 1..]
+        let q = after.find("\"") ?? after.len()
+        let kind = after[0..q].trim().clone()
+        if q + 1 >= after.len() { continue }
+        let rest = after[q + 1..]
+        let q2 = rest.find("\"") ?? rest.len()
+        let label = rest[0..q2].clone()
+        let base = base_of(label)
+        if base.len() < 2 { continue }
+        if kind == "switch:" || kind == "input:" {
+            if lower_ascii(label).contains("search") { continue }
+            if !has_str(blocks, base) { blocks.push(move base) }
+        }
+    }
+    for line in screen.lines() {
+        let l = line.trim()
+        if !l.starts_with("#") || !l.contains("\"") { continue }
+        let sp = l.find(" ") ?? l.len()
+        if sp + 1 >= l.len() { continue }
+        let after = l[sp + 1..]
+        let q = after.find("\"") ?? after.len()
+        let kind = after[0..q].trim().clone()
+        if q + 1 >= after.len() { continue }
+        let rest = after[q + 1..]
+        let q2 = rest.find("\"") ?? rest.len()
+        let label = rest[0..q2].clone()
+        let base = base_of(label)
+        if base.len() < 2 { continue }
+        if kind == "" || kind == "text:" || kind == "button:" {
+            if lower_ascii(label).contains("search") { continue }
+            if base == "scrollable" { continue }
+            if has_str(blocks, base) { continue }
+            if acts.len() >= 16 { continue }
+            acts.push(move base)
+        }
+    }
+    let a: str = if acts.is_empty() { "-" } else { std.text.join(acts, " | ") }
+    let b: str = if blocks.is_empty() { "-" } else { std.text.join(blocks, " | ") }
+    "app=$app\ncan_tap: $a\nblocked: $b"
+}
+
+/// Find the best pressable label for user words: exact -> exact base -> longest containing match.
+pub fn match_target(screen: str, want: str) -> str {
+    let acts = Vec.new<str>()
+    for line in screen.lines() {
+        let l = line.trim()
+        if !l.starts_with("#") || !l.contains("\"") { continue }
+        let sp = l.find(" ") ?? l.len()
+        if sp + 1 >= l.len() { continue }
+        let after = l[sp + 1..]
+        let q = after.find("\"") ?? after.len()
+        let kind = after[0..q].trim().clone()
+        if q + 1 >= after.len() { continue }
+        let rest = after[q + 1..]
+        let q2 = rest.find("\"") ?? rest.len()
+        let label = rest[0..q2].clone()
+        let base = base_of(label)
+        if base.len() < 2 { continue }
+        if !(kind == "" || kind == "text:" || kind == "button:") { continue }
+        if lower_ascii(label).contains("search") { continue }
+        if base == "scrollable" { continue }
+        acts.push(move label)
+    }
+    for label in acts {
+        if label == want { return label.clone() }
+    }
+    let w = lower_ascii(want)
+    let wb = lower_ascii(base_of(want))
+    for label in acts {
+        let lb = lower_ascii(base_of(label))
+        if lb == w || lb == wb { return label.clone() }
+    }
+    let best: str = ""
+    let best_len: u64 = 0
+    for label in acts {
+        let lb = lower_ascii(base_of(label))
+        if lb.len() < 3 { continue }
+        let fc = lb.find(" ") ?? lb.len()
+        let fw = lb[0..fc].clone()
+        let hit = lb.contains(wb) || wb.contains(lb) || (fw.len() >= 4 && wb.contains(fw))
+        if hit && lb.len() > best_len {
+            best = label.clone()
+            best_len = lb.len()
+        }
+    }
+    best
+}
+
+pub fn run_see(port: u16, token: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let look = call_tool(port, token, "screen_look", "{}")?
+    let app = field_str(look, "app")?.clone()
+    let scr = field_str(look, "screen")?.clone()
+    state_text(app, scr)
+}
+
+/// do open=<app>
+pub fn do_open(port: u16, token: str, name: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let esc = name.replace("\"", "")
+    let r = call_tool(port, token, "open_app", "{\"name\":\"$esc\"}")?
+    let pkg = field_str(r, "package")?.clone()
+    if pkg.is_empty() {
+        let err = field_str(r, "error")?.clone()
+        "ok=false\nerror=open failed: $err"
+    } else {
+        let app = field_str(r, "app")?.clone()
+        let scr = field_str(r, "screen")?.clone()
+        "ok=true\ndid=open $esc\nchanged=true\n${state_text(app, scr)}"
+    }
+}
+
+/// do press=<text>
+pub fn do_press(port: u16, token: str, want: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let look = call_tool(port, token, "screen_look", "{}")?
+    let scr0 = field_str(look, "screen")?.clone()
+    let app0 = field_str(look, "app")?.clone()
+    let target = match_target(scr0, want)
+    if target.is_empty() {
+        return "ok=false\nerror=not on screen: $want\n${state_text(app0, scr0)}"
+    }
+    let esc = target.replace("\"", "")
+    let r = call_tool(port, token, "press", "{\"number\":\"$esc\"}")?
+    let err = field_str(r, "error")?.clone()
+    if !err.is_empty() {
+        return "ok=false\nerror=press failed: $err\n${state_text(app0, scr0)}"
+    }
+    let app = field_str(r, "app")?.clone()
+    let scr = field_str(r, "screen")?.clone()
+    let changed = scr != scr0
+    "ok=true\ndid=press $target\nchanged=$changed\n${state_text(app, scr)}"
+}
+
+/// do back
+pub fn do_back(port: u16, token: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let look = call_tool(port, token, "screen_look", "{}")?
+    let scr0 = field_str(look, "screen")?.clone()
+    let use_up = scr0.contains("\"Navigate up\"")
+    let r: str = if use_up {
+        call_tool(port, token, "press", "{\"number\":\"Navigate up\"}")?
+    } else {
+        call_tool(port, token, "press", "{\"number\":\"Back\"}")?
+    }
+    let err = field_str(r, "error")?.clone()
+    let res: str = if err.is_empty() { r } else { call_tool(port, token, "system_action", "{\"action\":\"back\"}")? }
+    let app = field_str(res, "app")?.clone()
+    let scr = field_str(res, "screen")?.clone()
+    let changed = scr != scr0
+    "ok=true\ndid=back\nchanged=$changed\n${state_text(app, scr)}"
+}
+
+/// do home
+pub fn do_home(port: u16, token: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let r = call_tool(port, token, "system_action", "{\"action\":\"home\"}")?
+    let app = field_str(r, "app")?.clone()
+    let scr = field_str(r, "screen")?.clone()
+    "ok=true\ndid=home\n${state_text(app, scr)}"
+}
+
+pub fn run_do(port: u16, token: str, arg: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let g = lower_ascii(arg)
+    if g == "back" {
+        return do_back(port, token)?
+    } else if g == "home" {
+        return do_home(port, token)?
+    } else if arg.starts_with("open=") {
+        return do_open(port, token, arg[5..].clone())?
+    } else if arg.starts_with("press=") {
+        return do_press(port, token, arg[6..].clone())?
+    }
+    "ok=false\nerror=bad do arg: $arg (use open=.., press=.., back, home)"
+}
+
+/// find <text>: current screen -> scroll top -> scroll down until found.
+pub fn run_find(port: u16, token: str, want: str) -> str needs { std.sys.Net } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let look = call_tool(port, token, "screen_look", "{}")?
+    let app0 = field_str(look, "app")?.clone()
+    let scr = field_str(look, "screen")?.clone()
+    let t0 = match_target(scr, want)
+    if !t0.is_empty() {
+        return "found=true\nlabel=$t0\nafter_scroll=0\n${state_text(app0, scr)}"
+    }
+    let _ = call_tool(port, token, "scroll", "{\"direction\":\"top\"}")?
+    let l1 = call_tool(port, token, "screen_look", "{}")?
+    let app = field_str(l1, "app")?.clone()
+    let cur = field_str(l1, "screen")?.clone()
+    let t1 = match_target(cur, want)
+    if !t1.is_empty() {
+        return "found=true\nlabel=$t1\nafter_scroll=0\n${state_text(app, cur)}"
+    }
+    let found = false
+    let count: u64 = 0
+    let paid = cur.clone()
+    for k in 0..4 {
+        if found { continue }
+        let _ = call_tool(port, token, "scroll", "{\"direction\":\"down\"}")?
+        let l2 = call_tool(port, token, "screen_look", "{}")?
+        let ns = field_str(l2, "screen")?.clone()
+        if ns == paid { continue }
+        count += 1
+        paid = ns.clone()
+        if !match_target(ns, want).is_empty() { found = true }
+    }
+    let l3 = call_tool(port, token, "screen_look", "{}")?
+    let app2 = field_str(l3, "app")?.clone()
+    let scr2 = field_str(l3, "screen")?.clone()
+    let t2 = match_target(scr2, want)
+    let ok = !t2.is_empty()
+    "found=$ok\nlabel=$t2\nafter_scroll=$count\n${state_text(app2, scr2)}"
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Stdio } {
+    try {
+        let token = std.sys.Env.var("KORA_TOKEN") ?? ""
+        if token.is_empty() {
+            std.sys.Stdio.write_out("set KORA_TOKEN first\n")?
+            return 1
+        }
+        let cmd = std.sys.Env.var("KORA_CMD") ?? "see"
+        let arg = std.sys.Env.var("KORA_ARG") ?? ""
+        let out: str = if cmd == "find" {
+            run_find(PORT, token, arg)?
+        } else if cmd == "do" {
+            run_do(PORT, token, arg)?
+        } else {
+            run_see(PORT, token)?
+        }
+        std.sys.Stdio.write_out("$out\n")?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_out("kora_tools: phone MCP not reachable (is adb forward tcp:8765 running?)\n") ?? ()
+            2
+        },
+        std.json.Bad { .. } => {
+            std.sys.Stdio.write_out("kora_tools: unexpected response from Kora\n") ?? ()
+            3
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.write_out("kora_tools: bad response text from phone\n") ?? ()
+            4
+        },
+    }
+}
+
+test "base_of cuts status suffix" {
+    assert base_of("Wi-Fi · Meghana . Match") == "Wi-Fi"
+    assert base_of("Display & brightness") == "Display & brightness"
+}
+
+test "state_text lists tap and blocked labels" {
+    let scr = "app: com.android.settings (1080x2400, 6 items)\n#1 recyclerview: \"scrollable\" [scroll] (mid-center)\n#3 \"Airplane mode · Off\" (mid-center)\n#4 switch: \"Airplane mode · Off\" [OFF] (mid-right)\n#5 \"Display & brightness\" (mid-center)\n#15 input: \"Search\" [input] (top-center)\n"
+    let s = state_text("com.android.settings", scr)
+    assert s.contains("app=com.android.settings")
+    assert s.contains("can_tap: Display & brightness")
+    assert s.contains("blocked: Airplane mode")
+    assert !s.contains("can_tap: Airplane")
+    assert !s.contains("Search")
+}
+
+test "match_target exact then base then contains" {
+    let scr = "app: x (1x1, 4 items)\n#2 \"Wi-Fi · Meghana . Match\" (mid-center)\n#5 \"Display & brightness\" (mid-center)\n#6 \"Sounds & vibration\" (mid-center)\n#7 switch: \"Airplane mode · Off\" [OFF] (mid-right)\n"
+    assert match_target(scr, "Display & brightness") == "Display & brightness"
+    assert match_target(scr, "Wi-Fi") == "Wi-Fi · Meghana . Match"
+    assert match_target(scr, "go to sounds then back") == "Sounds & vibration"
+    assert match_target(scr, "Airplane mode") == ""
+    assert match_target(scr, "Best match for user") == ""
+}

@@ -169,7 +169,9 @@ object SystemTools {
         }
 
         val intent = service.packageManager.getLaunchIntentForPackage(match.second)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Reset the target app's task to its launcher entry so a previously opened sub-screen
+            // (e.g. Settings parked on Wi-Fi settings) can't make open_app land on a different page/package.
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         } ?: return runtime.incident("launch_failed", "No launch intent for ${match.first}", "Try list_apps.")
 
         val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)

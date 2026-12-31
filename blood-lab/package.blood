@@ -1,0 +1,5 @@
+Package {
+    name: "kora_tools"
+    version: "0.1.0"
+    entry: "kora_tools.main"
+}

@@ -64,8 +64,8 @@ class ToolRuntime {
     ): Pair<ScreenSnapshot, Boolean> {
         val start = SystemClock.uptimeMillis()
         val since = service.lastEvent
-        val startWindow = 320L
-        val quietWindow = 160L
+        val startWindow = 180L
+        val quietWindow = 120L
         while (true) {
             val now = SystemClock.uptimeMillis()
             val last = service.lastEvent
@@ -137,6 +137,16 @@ class ToolRuntime {
 
         private val LOADING_WORDS = listOf("loading", "in progress", "please wait", "initializing", "opening", "connecting")
 
+        private val SYMBOL_ALIASES = mapOf('×' to '*', '÷' to '/', '−' to '-', '–' to '-', '➕' to '+', '✖' to '*')
+        private val SYNONYM_GROUPS = listOf(
+            setOf("+", "add", "plus"),
+            setOf("-", "subtract", "minus"),
+            setOf("*", "multiply", "times"),
+            setOf("/", "divide", "division"),
+            setOf("=", "equals", "equal"),
+            setOf("%", "percent", "percentage"),
+        )
+
         /** True when a screen is blank or only shows a spinner/loading placeholder rather than interactive UI. */
         fun isLoadingScreen(snap: ScreenSnapshot): Boolean {
             if (snap.packageName == "unknown" || snap.elements.isEmpty()) return true
@@ -162,7 +172,8 @@ class ToolRuntime {
         val snap = if (cached == null || cached.elements.isEmpty()) capture(service) else cached
         val cleanTarget = cleanExpectedLabel(target)
         val cleanExpected = cleanExpectedLabel(expectedLabel)
-        val num = target.trim().removePrefix("#").toIntOrNull()
+        val isExplicitIndex = target.trim().startsWith("#")
+        val num = if (isExplicitIndex) target.trim().removePrefix("#").toIntOrNull() else null
         if (num != null) {
             val byIdx = snap.elements.firstOrNull { it.index == num }
             if (byIdx != null && (cleanExpected.isEmpty() || byIdx.label.contains(cleanExpected, ignoreCase = true))) {
@@ -182,18 +193,47 @@ class ToolRuntime {
         if (num == null) {
             findByLabel(fresh.elements, cleanTarget)?.let { return it to fresh }
         }
-        // Only fall back to numeric index when NO expected_label was given — never tap a wrong shifted button.
+        // Only fall back to numeric index when explicitly requested with #
         if (num != null && cleanExpected.isEmpty()) {
             fresh.elements.firstOrNull { it.index == num }?.let { return it to fresh }
         }
         return null to fresh
     }
 
-    fun findByLabel(elements: List<ScreenElement>, query: String): ScreenElement? {
-        val q = query.trim().lowercase()
+    /**
+     * Resolves a label with exact -> prefix -> substring tiers, symbol synonyms (+/Add, =/Equals),
+     * and a preference for real clickable controls over editable field text.
+     */
+    fun findByLabel(elements: List<ScreenElement>, query: String, excludeEditable: Boolean = false): ScreenElement? {
+        val q = normalizeLabel(query)
         if (q.isEmpty()) return null
-        return elements.firstOrNull { it.label.lowercase() == q }
-            ?: elements.firstOrNull { it.label.lowercase().startsWith(q) }
-            ?: elements.firstOrNull { it.label.lowercase().contains(q) }
+        val pool = if (excludeEditable) elements.filter { !it.editable } else elements
+        val variants = labelVariants(q)
+        fun pick(match: (String) -> Boolean): ScreenElement? {
+            val hits = pool.filter { match(normalizeLabel(it.label)) }
+            return hits.firstOrNull { it.clickable && !it.editable }
+                ?: hits.firstOrNull { !it.editable }
+                ?: hits.firstOrNull()
+        }
+        // Exact match tier
+        pick { it in variants }?.let { return it }
+        // Starts with tier
+        pick { n -> variants.any { n.startsWith(it) } }?.let { return it }
+        // Contains match tier (excluding editable fields so short words like "Alarm" do not accidentally match "Alarm name" input)
+        val nonEditablePool = pool.filter { !it.editable }
+        fun pickNonEditable(match: (String) -> Boolean): ScreenElement? {
+            val hits = nonEditablePool.filter { match(normalizeLabel(it.label)) }
+            return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+        }
+        return pickNonEditable { n -> variants.any { n.contains(it) } }
     }
+
+    private fun normalizeLabel(raw: String): String =
+        raw.trim().lowercase()
+            .map { ch -> SYMBOL_ALIASES[ch] ?: ch }
+            .joinToString("")
+            .replace(Regex("\\s+"), " ")
+
+    private fun labelVariants(q: String): Set<String> =
+        SYNONYM_GROUPS.firstOrNull { q in it } ?: setOf(q)
 }
