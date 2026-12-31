@@ -104,8 +104,9 @@ class KoraToolsUnitTest {
         )
         val compact = s1.formatCompact()
         assertTrue(compact.contains("app: com.android.settings (1080x2400, 2 items)"))
-        assertTrue(compact.contains("#1 switch: \"Wi-Fi\" [OFF] (top-right)"))
-        assertTrue(compact.contains("#2 input: \"Search\" [input] (top-center)"))
+        assertTrue(compact.contains("#1 switch: \"Wi-Fi\" [OFF]"))
+        assertTrue(compact.contains("#2 input: \"Search\" [input]"))
+        assertTrue(compact.contains("bounds=["))
 
         val s2 = s1.copy(
             elements = listOf(

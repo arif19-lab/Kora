@@ -11,6 +11,20 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+data class ScreenSettleResult(
+    val snapshot: ScreenSnapshot,
+    val changed: Boolean,
+    val settled: Boolean,
+    val timedOut: Boolean,
+    val loading: Boolean,
+)
+
+data class ElementTargetResolution(
+    val element: ScreenElement? = null,
+    val ambiguous: List<ScreenElement> = emptyList(),
+    val mismatch: String = "",
+)
+
 class ToolRuntime {
     @Volatile
     var lastSnapshot: ScreenSnapshot? = null
@@ -19,6 +33,8 @@ class ToolRuntime {
     private var consecutiveFailures = 0
     private var lastSignature = ""
     private var unchangedStreak = 0
+    @Volatile
+    private var visualObservation: Pair<String, Long>? = null
     @Volatile
     private var lastSubmitAtMs = 0L
     @Volatile
@@ -53,6 +69,16 @@ class ToolRuntime {
         }
     }
 
+    fun recordVisualObservation(signature: String, nowMs: Long = SystemClock.uptimeMillis()) {
+        visualObservation = signature to nowMs
+    }
+
+    fun consumeVisualObservation(nowMs: Long = SystemClock.uptimeMillis(), maxAgeMs: Long = 10_000L): String? {
+        val observed = visualObservation
+        visualObservation = null
+        return observed?.first?.takeIf { nowMs >= observed.second && nowMs - observed.second <= maxAgeMs }
+    }
+
     /**
      * Reactive event-driven settle (ported from iCode PhoneSettler): wakes immediately from
      * KoraAccessibilityService.eventTicks instead of fixed polling, strictly bounded.
@@ -61,11 +87,12 @@ class ToolRuntime {
         service: KoraAccessibilityService,
         beforeSig: String,
         timeoutMs: Long = 1_400L,
-    ): Pair<ScreenSnapshot, Boolean> {
+    ): ScreenSettleResult {
         val start = SystemClock.uptimeMillis()
         val since = service.lastEvent
         val startWindow = 320L
         val quietWindow = 160L
+        var stableWindowReached = false
         while (true) {
             val now = SystemClock.uptimeMillis()
             val last = service.lastEvent
@@ -73,6 +100,7 @@ class ToolRuntime {
             val elapsed = now - start
             val quiet = now - maxOf(last, start)
             if (elapsed >= timeoutMs || (!evChanged && elapsed >= startWindow) || (evChanged && quiet >= quietWindow)) {
+                stableWindowReached = (!evChanged && elapsed >= startWindow) || (evChanged && quiet >= quietWindow)
                 break
             }
             val rem = (timeoutMs - elapsed).coerceAtLeast(1L)
@@ -84,6 +112,7 @@ class ToolRuntime {
         var latest = service.snapshot()
         var changed = latest.signature != beforeSig
         // Wait past splash/spinner screens (e.g. cold-start apps showing only a ProgressBar) so the model acts on real UI.
+        var loadingTimedOut = false
         if (isLoadingScreen(latest)) {
             val loadingDeadline = SystemClock.uptimeMillis() + LOADING_WAIT_MS
             while (SystemClock.uptimeMillis() < loadingDeadline && isLoadingScreen(latest)) {
@@ -97,6 +126,7 @@ class ToolRuntime {
                     changed = latest.signature != beforeSig
                 }
             }
+            loadingTimedOut = isLoadingScreen(latest)
         }
         if (changed && latest.elements.isNotEmpty()) {
             unchangedStreak = 0
@@ -110,7 +140,15 @@ class ToolRuntime {
         if (latest.elements.isNotEmpty() && latest.packageName != "unknown") {
             lastSnapshot = latest
         }
-        return latest to changed
+        val loading = isLoadingScreen(latest)
+        val timedOut = loadingTimedOut || !stableWindowReached
+        return ScreenSettleResult(
+            snapshot = latest,
+            changed = changed,
+            settled = !loading && !timedOut,
+            timedOut = timedOut,
+            loading = loading,
+        )
     }
 
     fun recordSuccess() {
@@ -168,8 +206,13 @@ class ToolRuntime {
             .trim()
 
     fun resolveElement(service: KoraAccessibilityService, target: String, expectedLabel: String): Pair<ScreenElement?, ScreenSnapshot> {
-        val cached = lastSnapshot
-        val snap = if (cached == null || cached.elements.isEmpty()) capture(service) else cached
+        // Resolve every action against the current UI; cached indices and bounds can go stale after transitions.
+        val snap = capture(service)
+        return resolveTarget(snap, target, expectedLabel).element to snap
+    }
+
+    /** Resolve a target without silently choosing the first of several identical visible labels. */
+    fun resolveTarget(snap: ScreenSnapshot, target: String, expectedLabel: String): ElementTargetResolution {
         val cleanTarget = cleanExpectedLabel(target)
         val cleanExpected = cleanExpectedLabel(expectedLabel)
         val isExplicitIndex = target.trim().startsWith("#")
@@ -177,27 +220,48 @@ class ToolRuntime {
         if (num != null) {
             val byIdx = snap.elements.firstOrNull { it.index == num }
             if (byIdx != null && (cleanExpected.isEmpty() || byIdx.label.contains(cleanExpected, ignoreCase = true))) {
-                return byIdx to snap
+                return ElementTargetResolution(element = byIdx)
+            }
+            // A stale explicit index can recover only through one unique expected label.
+            if (cleanExpected.isEmpty()) return ElementTargetResolution(mismatch = "No current element has index #$num")
+            val expectedResolution = resolveUniqueLabel(snap.elements, cleanExpected)
+            if (expectedResolution.element != null || expectedResolution.ambiguous.isNotEmpty()) return expectedResolution
+            return ElementTargetResolution(mismatch = "Index #$num is stale; no unique current '${cleanExpected}' control was found")
+        }
+
+        // MCP callers commonly pass a bare index with expected_label. Honor that index only when
+        // the live node at that index actually matches; otherwise continue with unique label lookup.
+        val bareIndex = cleanTarget.toIntOrNull()
+        if (bareIndex != null && cleanExpected.isNotEmpty()) {
+            val indexed = snap.elements.firstOrNull { it.index == bareIndex }
+            if (indexed != null && indexed.label.contains(cleanExpected, ignoreCase = true)) {
+                return ElementTargetResolution(element = indexed)
             }
         }
-        if (cleanExpected.isNotEmpty()) {
-            findByLabel(snap.elements, cleanExpected)?.let { return it to snap }
+
+        val query = cleanExpected.ifEmpty { cleanTarget }
+        if (query.isBlank()) return ElementTargetResolution()
+        return resolveUniqueLabel(snap.elements, query)
+    }
+
+    private fun resolveUniqueLabel(elements: List<ScreenElement>, query: String): ElementTargetResolution {
+        val normalizedQuery = normalizeLabel(query)
+        if (normalizedQuery.isBlank()) return ElementTargetResolution()
+        val variants = labelVariants(normalizedQuery)
+        val tiers = listOf<(String) -> Boolean>(
+            { normalizedLabel -> normalizedLabel in variants },
+            { normalizedLabel -> variants.any { normalizedLabel.startsWith(it) } },
+            { normalizedLabel -> variants.any { normalizedLabel.contains(it) } },
+        )
+        for (matches in tiers) {
+            val candidates = elements.filter { matches(normalizeLabel(it.label)) }
+            when (candidates.size) {
+                0 -> Unit
+                1 -> return ElementTargetResolution(element = candidates.single())
+                else -> return ElementTargetResolution(ambiguous = candidates)
+            }
         }
-        if (num == null) {
-            findByLabel(snap.elements, cleanTarget)?.let { return it to snap }
-        }
-        val fresh = capture(service)
-        if (cleanExpected.isNotEmpty()) {
-            findByLabel(fresh.elements, cleanExpected)?.let { return it to fresh }
-        }
-        if (num == null) {
-            findByLabel(fresh.elements, cleanTarget)?.let { return it to fresh }
-        }
-        // Only fall back to numeric index when explicitly requested with #
-        if (num != null && cleanExpected.isEmpty()) {
-            fresh.elements.firstOrNull { it.index == num }?.let { return it to fresh }
-        }
-        return null to fresh
+        return ElementTargetResolution()
     }
 
     /**

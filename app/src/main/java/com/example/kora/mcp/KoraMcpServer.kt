@@ -279,7 +279,7 @@ object KoraMcpServer {
                     val toolName = (params?.get("name") as? JsonPrimitive)?.content.orEmpty()
                     val toolArgs = params?.get("arguments") as? JsonObject ?: buildJsonObject {}
                     val outcome = KoraToolRegistry.execute(toolName, toolArgs)
-                    val ok = outcome.response["ok"]?.toString() != "false"
+                    val ok = outcome.response["ok"]?.toString() == "true"
                     val res = buildJsonObject {
                         put("jsonrpc", "2.0")
                         rpcId?.let { put("id", it) }

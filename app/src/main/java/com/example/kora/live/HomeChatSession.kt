@@ -309,7 +309,7 @@ object HomeChatSession {
                 appendLine("You are Kora, an intelligent Android assistant.")
                 appendLine("Reply naturally in the user's language (Bangla, Banglish, or English).")
                 appendLine("Only skip tools for pure greetings or small talk (hi, how are you, thanks). For any question about saved memory/personal info, files, exact time, live web facts, or device state, ALWAYS call the matching tool BEFORE answering.")
-                appendLine("For device actions, use the provided tools step by step until complete, then give a concise honest reply confirming what you actually did.")
+                appendLine("Observe the current screen before acting. A tool result ok=true means the action was accepted, not that the user's goal is complete. Re-observe and verify the expected result before reporting completion. If a tool says approval was denied or timed out, do not retry the action and do not claim success.")
                 appendLine("For volume/brightness/wifi/bluetooth/DND/flashlight use device_control directly.")
                 appendLine("Never make payments or delete user data.")
                 if (memory.isNotBlank()) {
@@ -527,10 +527,28 @@ object HomeChatSession {
                     usedHud = true
                     AgentHudOverlay.show(ctx, "Chat ($step): $tool")
                     val mcpResult = if (isMcpTool) {
-                        com.example.kora.mcp.McpClientManager.callMcpTool(tool, call.argsJson)
+                        val screen = com.example.kora.accessibility.KoraAccessibilityService.instance?.let { service ->
+                            runCatching { service.snapshot() }.getOrNull()
+                        }
+                        val risk = com.example.kora.tools.ActionRiskPolicy.approvalReason(tool, call.argsJson, screen)
+                        if (risk != null && !KoraToolRegistry.requestRiskApproval(risk)) {
+                            buildJsonObject {
+                                put("ok", false)
+                                put("error", "approval_denied_or_timed_out")
+                                put("requires_confirmation", true)
+                                put("note", "The user did not approve this action. Do not retry it or treat it as completed.")
+                            }
+                        } else {
+                            com.example.kora.mcp.McpClientManager.callMcpTool(tool, call.argsJson)
+                        }
                     } else null
                     val outcomeResponse = mcpResult ?: KoraToolRegistry.execute(tool, call.argsJson).response
-                    val ok = outcomeResponse["ok"]?.toString() != "false"
+                    if (mcpResult != null && outcomeResponse["error"]?.toString()?.trim('"') == "approval_denied_or_timed_out") {
+                        append("agent", "Action was not approved, so I stopped this turn without retrying it.")
+                        AgentHudOverlay.hide()
+                        return
+                    }
+                    val ok = outcomeResponse["ok"]?.toString() == "true"
                     val label = call.argsJson.strArg("expected_label")
                         .ifEmpty { call.argsJson.strArg("name") }
                         .ifEmpty { call.argsJson.strArg("action") }

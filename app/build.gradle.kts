@@ -67,6 +67,8 @@ dependencies {
     implementation(libs.shizuku.provider)
     implementation("io.github.kyant0:backdrop:1.0.6")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    // Offline Latin-script OCR fallback when an app exposes few accessibility nodes.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

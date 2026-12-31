@@ -60,6 +60,29 @@ data class ScreenSnapshot(
     }.trimEnd()
 }
 
+internal fun targetBoundsMatch(
+    observedLabel: String,
+    observedLeft: Int,
+    observedTop: Int,
+    observedRight: Int,
+    observedBottom: Int,
+    targetLabel: String,
+    targetLeft: Int,
+    targetTop: Int,
+    targetRight: Int,
+    targetBottom: Int,
+): Boolean = observedLabel == targetLabel && observedLeft == targetLeft && observedTop == targetTop &&
+    observedRight == targetRight && observedBottom == targetBottom
+
+internal fun ScreenSnapshot.currentTargetMatch(target: ScreenElement): ScreenElement? =
+    elements.firstOrNull {
+        targetBoundsMatch(
+            it.label, it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom,
+            target.label, target.bounds.left, target.bounds.top, target.bounds.right, target.bounds.bottom,
+        ) &&
+            (it.clickable || it.editable || it.scrollable)
+    }
+
 object ScreenSnapshotBuilder {
     private const val MAX_ELEMENTS = 140
     private val NOISE_ROLES = setOf("layout", "viewgroup", "framelayout", "linearlayout", "relativelayout")

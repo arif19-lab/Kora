@@ -77,6 +77,7 @@ object ExecutorProviderSettings {
         val goal: String,
         val steps: Int,
         val reason: String,
+        val status: String = if (ok) "VERIFIED" else "UNVERIFIED",
         val atMs: Long = System.currentTimeMillis(),
         val durationMs: Long = 0L,
         val trace: List<String> = emptyList(),
@@ -280,6 +281,7 @@ object ExecutorProviderSettings {
         goal: String,
         steps: Int,
         reason: String,
+        status: String = if (ok) "VERIFIED" else "UNVERIFIED",
         durationMs: Long = 0L,
         trace: List<String> = emptyList(),
         providersUsed: List<String> = emptyList(),
@@ -291,6 +293,7 @@ object ExecutorProviderSettings {
             goal = goal.take(160),
             steps = steps,
             reason = reason.take(240),
+            status = status,
             atMs = System.currentTimeMillis(),
             durationMs = durationMs.coerceAtLeast(0L),
             trace = trace.take(30),
@@ -312,6 +315,7 @@ object ExecutorProviderSettings {
                 put("goal", r.goal)
                 put("steps", r.steps)
                 put("reason", r.reason)
+                put("status", r.status)
                 put("atMs", r.atMs)
                 put("durationMs", r.durationMs)
                 put("trace", buildJsonArray { r.trace.forEach { add(JsonPrimitive(it)) } })
@@ -331,6 +335,8 @@ object ExecutorProviderSettings {
                 val goal = (obj["goal"] as? JsonPrimitive)?.content.orEmpty()
                 val steps = (obj["steps"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
                 val reason = (obj["reason"] as? JsonPrimitive)?.content.orEmpty()
+                val status = (obj["status"] as? JsonPrimitive)?.content?.uppercase()
+                    ?: if (ok) "VERIFIED" else "UNVERIFIED"
                 val atMs = (obj["atMs"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
                 val durationMs = (obj["durationMs"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
                 val trace = (obj["trace"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
@@ -341,6 +347,7 @@ object ExecutorProviderSettings {
                     goal = goal,
                     steps = steps,
                     reason = reason,
+                    status = status,
                     atMs = atMs,
                     durationMs = durationMs,
                     trace = trace,
@@ -1122,13 +1129,21 @@ object ExecutorProviderSettings {
                 val spec = com.example.kora.tools.KoraToolRegistry.spec(name)
                 put("name", name)
                 put("description", spec?.description?.takeIf { it.isNotBlank() } ?: desc)
-                put(
-                    "parameters",
-                    spec?.toJsonSchema() ?: buildJsonObject {
+                put("parameters", when {
+                    name == "done" -> buildJsonObject {
+                        put("type", "object")
+                        put("properties", buildJsonObject {
+                            put("summary", buildJsonObject { put("type", "string"); put("description", "Brief result summary") })
+                            put("evidence", buildJsonObject { put("type", "string"); put("description", "Exact text visible on the current screen that proves the goal is complete") })
+                        })
+                        put("required", buildJsonArray { add(JsonPrimitive("evidence")) })
+                    }
+                    spec != null -> spec.toJsonSchema()
+                    else -> buildJsonObject {
                         put("type", "object")
                         put("properties", buildJsonObject {})
-                    },
-                )
+                    }
+                })
             })
         }
         return buildJsonArray {

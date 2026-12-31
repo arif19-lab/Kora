@@ -38,21 +38,22 @@ object ScreenTools {
         ),
         ToolSpec(
             name = "press",
-            description = "Tap one on-screen element by its #number or visible label. Always pass expected_label when tapping by number.",
+            description = "Tap one on-screen element by its #index or visible label. Use #index plus expected_label when labels repeat. Ambiguous labels are refused; use intent to distinguish controls sharing the same text.",
             params = listOf(
                 ParamSpec("number", "STRING", "Element #index or exact visible label to tap.", required = true),
                 ParamSpec("expected_label", "STRING", "Optional expected text to verify/self-heal if indices shifted."),
+                ParamSpec("intent", "STRING", "Optional spatial or semantic context for a repeated label, such as 'minute wheel value' or 'right-side Save button'."),
                 ParamSpec("hold", "BOOLEAN", "Long-press instead of a quick tap."),
                 ParamSpec("double_tap", "BOOLEAN", "Double-tap the element."),
-                ParamSpec("confirmed", "BOOLEAN", "Set true only after user explicitly confirms a destructive action."),
+                ParamSpec("confirmed", "BOOLEAN", "Not used as approval. Kora displays an independent Allow/Deny prompt for risky actions."),
             ),
         ),
         ToolSpec(
             name = "press_sequence",
-            description = "Tap multiple elements in strict order. Prefer exact visible labels over #index numbers so adjacent keys are never swapped.",
+            description = "Tap multiple elements in strict order. Use exact visible labels only when unique; use fresh #index targets with expected_labels when labels repeat or occur in multiple controls.",
             params = listOf(
-                ParamSpec("targets", "ARRAY", "Ordered list of exact visible labels (preferred) or #index numbers.", required = true, itemType = "STRING"),
-                ParamSpec("expected_labels", "ARRAY", "Optional expected label for each step to verify and re-resolve if an index was off.", itemType = "STRING"),
+                ParamSpec("targets", "ARRAY", "Ordered list of unique visible labels or explicit #index references from the latest screen_look.", required = true, itemType = "STRING"),
+                ParamSpec("expected_labels", "ARRAY", "Optional expected label for each step; required for #index targets and used to reject stale indices.", itemType = "STRING"),
             ),
         ),
         ToolSpec(
@@ -111,6 +112,18 @@ object ScreenTools {
 
     suspend fun look(service: KoraAccessibilityService, runtime: ToolRuntime): JsonObject {
         KoraOverlayFx.showScan()
+        val (snap, source) = observe(service, runtime)
+        runtime.recordSuccess()
+        return buildJsonObject {
+            put("ok", true)
+            put("app", snap.packageName)
+            put("source", source)
+            put("count", snap.elements.size)
+            put("screen", snap.formatCompact())
+        }
+    }
+
+    internal suspend fun observe(service: KoraAccessibilityService, runtime: ToolRuntime): Pair<com.example.kora.accessibility.ScreenSnapshot, String> {
         var snap = runtime.capture(service)
         // Brief retry if an overlay/modal transition temporarily reports 0 items.
         var retries = 0
@@ -131,14 +144,19 @@ object ScreenTools {
                 }
             }
         }
-        runtime.recordSuccess()
-        return buildJsonObject {
-            put("ok", true)
-            put("app", snap.packageName)
-            put("source", source)
-            put("count", snap.elements.size)
-            put("screen", snap.formatCompact())
+        // Accessibility can expose many controls while still omitting visible text. OCR
+        // supplements that tree on every observed frame; its elements are read-only and
+        // duplicate labels already covered by the native tree are discarded.
+        val ocr = com.example.kora.accessibility.ScreenOcrFallback.read(
+            service,
+            snap.elements.maxOfOrNull { it.index } ?: 0,
+        ).let { com.example.kora.accessibility.ScreenOcrFallback.supplement(snap.elements, it) }
+        if (ocr.isNotEmpty()) {
+            snap = snap.copy(elements = snap.elements + ocr)
+            runtime.storeLiveSnapshot(snap)
+            source = if (source == "accessibility") "accessibility+ocr" else "$source+ocr"
         }
+        return snap to source
     }
 
     suspend fun captureVisual(service: KoraAccessibilityService, runtime: ToolRuntime): Pair<JsonObject, String?> {
@@ -146,11 +164,13 @@ object ScreenTools {
         val snap = runtime.capture(service)
         val b64 = ScreenshotCapture.captureAnnotatedJpeg(service, snap.elements)
         val result = if (b64 != null) {
+            runtime.recordVisualObservation(snap.signature)
             runtime.recordSuccess()
             buildJsonObject {
                 put("ok", true)
                 put("app", snap.packageName)
                 put("count", snap.elements.size)
+                put("screen_signature", snap.signature)
                 put(
                     "note",
                     if (snap.elements.isEmpty()) {
@@ -173,7 +193,9 @@ object ScreenTools {
         val target = runtime.normalizeDigits(rawTarget)
         if (target.isEmpty()) return runtime.incident("invalid_args", "Missing number/label", "Pass #index or label.")
 
-        var (el, beforeSnap) = runtime.resolveElement(service, target, expected)
+        val beforeSnap = runtime.capture(service)
+        val resolution = runtime.resolveTarget(beforeSnap, target, expected)
+        var el = resolution.element
 
         // Fast Back Alias: if target is "back", check for clickable "Navigate up" / "Back" node, otherwise execute GLOBAL_ACTION_BACK instantly
         if (target.lowercase() == "back" || expected.lowercase() == "back") {
@@ -183,13 +205,16 @@ object ScreenTools {
                 el = backEl
             } else {
                 val globBack = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                val (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+                val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
+                val afterSnap = settle.snapshot
+                val changed = settle.changed
                 runtime.recordSuccess()
                 return buildJsonObject {
                     put("ok", globBack)
                     put("action", "back")
                     put("method", "global_action_back")
                     put("screen_changed", changed)
+                    put("screen_settled", settle.settled)
                     put("app", afterSnap.packageName)
                     put("screen", afterSnap.formatCompact())
                 }
@@ -199,14 +224,14 @@ object ScreenTools {
             return buildJsonObject {
                 put("ok", true)
                 put("skipped_duplicate_submit", true)
-                put("note", "Already submitted by type_text(submit=true). Do NOT tap Search/Enter again; read the current screen.")
+                put("note", "Submit action dispatched and screen changed. Inspect the result before claiming completion; do not immediately repeat it.")
                 put("app", beforeSnap.packageName)
                 put("screen", beforeSnap.formatCompact())
             }
         }
-        if (el == null && beforeSnap.elements.isNotEmpty()) {
+        val intent = args.strArg("intent")
+        if (el == null && beforeSnap.elements.isNotEmpty() && (resolution.ambiguous.isEmpty() || intent.isNotBlank())) {
             // Fast live-screen semantic recovery via Decision2Client before failing or calling slow tap_visual.
-            val intent = args.strArg("intent")
             val resolvedIdx = Decision2Client.resolveElementIndex(
                 context = service,
                 target = target,
@@ -215,10 +240,24 @@ object ScreenTools {
                 screenCompact = beforeSnap.formatCompact(),
             )
             if (resolvedIdx != null) {
-                el = beforeSnap.elements.firstOrNull { it.index == resolvedIdx }
+                val candidate = beforeSnap.elements.firstOrNull { it.index == resolvedIdx }
+                if (candidate != null && (expected.isEmpty() || candidate.label.contains(expected, ignoreCase = true))) {
+                    el = candidate
+                }
             }
         }
         if (el == null) {
+            if (resolution.ambiguous.isNotEmpty()) {
+                val candidates = resolution.ambiguous.joinToString { "#${it.index} '${it.label}' at (${it.centerX},${it.centerY})" }
+                return runtime.incident(
+                    "ambiguous_target",
+                    "'$target' matches multiple visible controls: $candidates",
+                    "Use a fresh #index with expected_label, or add intent describing which repeated control is meant.",
+                )
+            }
+            if (resolution.mismatch.isNotEmpty()) {
+                return runtime.incident("stale_target", resolution.mismatch, "Call screen_look and choose a current #index with its exact expected_label.")
+            }
             val hint = if (beforeSnap.elements.isEmpty()) {
                 "Accessibility returned 0 items for this dialog/overlay. Call tap_visual(target=\"$target\") for pixel-accurate vision grounding."
             } else {
@@ -231,11 +270,14 @@ object ScreenTools {
             el = el,
             hold = args.boolArg("hold"),
             doubleTap = args.boolArg("double_tap"),
+            requireCurrentMatch = true,
         )
         if (!tapped) {
             return runtime.incident("gesture_cancelled", "Tap failed on '${el.label}'", "Retry or scroll into view.")
         }
-        var (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        var afterSnap = settle.snapshot
+        val changed = settle.changed
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
         while (afterSnap.elements.isEmpty() && retries < 2) {
@@ -249,6 +291,8 @@ object ScreenTools {
             put("tapped", el.label)
             put("index", el.index)
             put("screen_changed", changed)
+            put("screen_settled", settle.settled)
+            put("postcondition_verified", false)
             if (changed && afterSnap.elements.isEmpty()) {
                 put("note", "Tap succeeded and opened an overlay/dialog with 0 accessibility items. Do NOT repeat press() — use tap_visual() to interact inside this open dialog.")
             } else {
@@ -264,6 +308,7 @@ object ScreenTools {
         if (target.isEmpty()) {
             return runtime.incident("invalid_args", "Missing target description", "Pass target='exact button/option description'.")
         }
+        val beforeSnap = runtime.capture(service)
         KoraOverlayFx.showScan()
         val beforeBmp = ScreenshotCapture.captureRawBitmap(service)
             ?: return runtime.incident("screenshot_failed", "Screenshot unavailable", "Use screen_look or press instead.")
@@ -293,6 +338,9 @@ object ScreenTools {
                 "Use press(#number) if the element is in screen_look, or describe the target more specifically.",
             )
         }
+        if (runtime.capture(service).signature != beforeSnap.signature) {
+            return runtime.incident("stale_visual_target", "Screen changed while locating '$target'. Refused to tap the old visual position.", "Capture the current screen again and re-locate the target.")
+        }
         val (sw, sh) = KoraAccessibilityService.screenSize(service)
         val px = (grounded.xNorm * sw).coerceIn(8f, (sw - 8).toFloat())
         val py = (grounded.yNorm * sh).coerceIn(8f, (sh - 8).toFloat())
@@ -303,12 +351,13 @@ object ScreenTools {
             (px + half).toInt().coerceAtMost(sw),
             (py + half).toInt().coerceAtMost(sh),
         )
-        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
         KoraOverlayFx.showTarget(targetRect, target)
         if (!service.tap(px, py)) {
             return runtime.incident("gesture_cancelled", "Tap cancelled on '$target'", "Retry tap_visual.")
         }
-        val (afterSnap, a11yChanged) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        val afterSnap = settle.snapshot
+        val a11yChanged = settle.changed
         delay(220L)
         val afterBmp = ScreenshotCapture.captureRawBitmap(service)
         var globalDiff = 0f
@@ -343,7 +392,10 @@ object ScreenTools {
         runtime.recordSuccess()
         return buildJsonObject {
             put("ok", true)
-            put("verified", anyChanged)
+            put("verified", false)
+            put("change_detected", anyChanged)
+            put("screen_settled", settle.settled)
+            put("postcondition_verified", false)
             put("tapped", target)
             put("cell", grounded.cellId)
             put("confidence", "%.2f".format(grounded.confidence))
@@ -376,12 +428,19 @@ object ScreenTools {
             (px + half).toInt().coerceAtMost(sw),
             (py + half).toInt().coerceAtMost(sh),
         )
-        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
+        val observedSignature = runtime.consumeVisualObservation()
+            ?: return runtime.incident("stale_visual_target", "tap_at requires a recent screen_visual observation.", "Call screen_visual() and use coordinates from that screenshot.")
+        val beforeSnap = runtime.capture(service)
+        if (beforeSnap.signature != observedSignature) {
+            return runtime.incident("stale_visual_target", "The screen changed since screen_visual(). Refused to tap stale coordinates.", "Capture the current screen again and reselect the target.")
+        }
         KoraOverlayFx.showTarget(targetRect, label)
         if (!service.tap(px, py)) {
             return runtime.incident("gesture_cancelled", "Tap cancelled at ($rawX, $rawY)", "Retry tap_at or call screen_visual().")
         }
-        var (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        var afterSnap = settle.snapshot
+        val changed = settle.changed
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
         while (afterSnap.elements.isEmpty() && retries < 2) {
@@ -408,6 +467,8 @@ object ScreenTools {
             put("x", "%.3f".format(px / sw))
             put("y", "%.3f".format(py / sh))
             put("screen_changed", changed)
+            put("screen_settled", settle.settled)
+            put("postcondition_verified", false)
             if (afterSnap.elements.isEmpty()) {
                 put("note", "This overlay/dialog has 0 accessibility items, so screen_changed cannot be verified from the text tree. Call screen_visual() to check visually before pressing back.")
             } else {
@@ -422,9 +483,10 @@ object ScreenTools {
         val targets = args.strListArg("targets")
         val expectedLabels = args.strListArg("expected_labels")
         if (targets.isEmpty()) return runtime.incident("invalid_args", "Empty targets list", "Pass at least one target.")
-        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
+        val beforeSnap = runtime.capture(service)
         val startWinChange = service.lastWindowChange
         val tapped = mutableListOf<String>()
+        var currentSnap = beforeSnap
 
         for ((idx, t) in targets.withIndex()) {
             // Abort batch immediately if a surprise dialog/app popped up mid-sequence (ported from iCode PhoneActionBatch).
@@ -442,38 +504,30 @@ object ScreenTools {
                     }
                 }
             }
-            val snap = if (idx == 0) {
-                val cached = runtime.lastSnapshot
-                if (cached == null || cached.elements.isEmpty()) runtime.capture(service) else cached
-            } else {
-                runtime.capture(service)
-            }
-            val hashIdx = if (t.startsWith("#")) t.drop(1).toIntOrNull() else null
+            val snap = runtime.capture(service)
+            currentSnap = snap
             val expected = expectedLabels.getOrNull(idx)?.trim().orEmpty()
-            // Explicit "#10" ref first, then exact label so digits like "7" never hit index #7 by mistake.
-            var el = hashIdx?.let { i -> snap.elements.firstOrNull { it.index == i } }
-                ?: snap.elements.firstOrNull { it.label.equals(t, ignoreCase = true) }
-                ?: t.toIntOrNull()?.let { i -> snap.elements.firstOrNull { it.index == i } }
-                ?: runtime.findByLabel(snap.elements, t)
-            // If expected_labels[idx] disagrees with the resolved element, re-resolve by label so we never tap the wrong key.
-            if (expected.isNotEmpty() && (el == null || !el.label.contains(expected, ignoreCase = true))) {
-                el = snap.elements.firstOrNull { it.label.equals(expected, ignoreCase = true) }
-                    ?: runtime.findByLabel(snap.elements, expected)
-            }
+            var resolution = runtime.resolveTarget(snap, t, expected)
+            var el = resolution.element
             if (el == null) {
                 // UI may still be animating after the previous tap — wait briefly and re-capture once.
                 delay(180L)
                 val retrySnap = runtime.capture(service)
-                el = hashIdx?.let { i -> retrySnap.elements.firstOrNull { it.index == i } }
-                    ?: retrySnap.elements.firstOrNull { it.label.equals(t, ignoreCase = true) }
-                    ?: t.toIntOrNull()?.let { i -> retrySnap.elements.firstOrNull { it.index == i } }
-                    ?: runtime.findByLabel(retrySnap.elements, t)
-                if (expected.isNotEmpty() && (el == null || !el.label.contains(expected, ignoreCase = true))) {
-                    el = retrySnap.elements.firstOrNull { it.label.equals(expected, ignoreCase = true) }
-                        ?: runtime.findByLabel(retrySnap.elements, expected)
-                }
+                resolution = runtime.resolveTarget(retrySnap, t, expected)
+                el = resolution.element
             }
             if (el == null) {
+                if (resolution.ambiguous.isNotEmpty()) {
+                    val candidates = resolution.ambiguous.joinToString { "#${it.index} '${it.label}' at (${it.centerX},${it.centerY})" }
+                    return runtime.incident(
+                        "ambiguous_target",
+                        "Step '$t' matches multiple visible controls: $candidates",
+                        "Replan with the intended fresh #index and expected_labels; repeated labels are never picked by first-match order.",
+                    )
+                }
+                if (resolution.mismatch.isNotEmpty()) {
+                    return runtime.incident("stale_target", resolution.mismatch, "Re-read the current screen and use a current #index with expected_labels.")
+                }
                 return runtime.incident(
                     "sequence_miss",
                     "Step '$t' not found after ${tapped.joinToString()}",
@@ -481,13 +535,26 @@ object ScreenTools {
                 )
             }
             KoraOverlayFx.showTarget(el.bounds, el.label)
-            if (!service.tap(el.centerX.toFloat(), el.centerY.toFloat())) {
+            if (!service.clickElement(el, requireCurrentMatch = true)) {
                 return runtime.incident("gesture_cancelled", "Tap cancelled on '${el.label}'", "Retry remaining steps.")
             }
             tapped.add(el.label)
-            delay(130L)
+            val settled = runtime.awaitScreenSettled(service, snap.signature)
+            if (!settled.settled) {
+                return buildJsonObject {
+                    put("ok", false)
+                    put("error", "Screen did not settle after sequence step '${el.label}'. Stopped before the next target.")
+                    put("screen_settled", false)
+                    put("tapped_sequence", tapped.joinToString(" -> "))
+                    put("app", settled.snapshot.packageName)
+                    put("screen", settled.snapshot.formatCompact())
+                }
+            }
+            currentSnap = settled.snapshot
         }
-        var (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        val finalSettle = runtime.awaitScreenSettled(service, currentSnap.signature)
+        var afterSnap = finalSettle.snapshot
+        val changed = afterSnap.signature != beforeSnap.signature
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
         while (afterSnap.elements.isEmpty() && retries < 2) {
@@ -498,6 +565,8 @@ object ScreenTools {
         runtime.recordSuccess()
         return buildJsonObject {
             put("ok", true)
+            put("screen_settled", finalSettle.settled)
+            put("postcondition_verified", false)
             put("tapped_sequence", tapped.joinToString(" -> "))
             put("screen_changed", changed)
             put("app", afterSnap.packageName)
@@ -517,7 +586,7 @@ object ScreenTools {
             val live = runtime.capture(service)
             val candidate = live.elements.firstOrNull { it.editable }
                 ?: live.elements.firstOrNull { it.clickable && it.label.contains("search", ignoreCase = true) }
-            if (candidate != null && service.clickElement(candidate)) {
+            if (candidate != null && service.clickElement(candidate, requireCurrentMatch = true)) {
                 autoFocused = candidate.label
                 runtime.awaitScreenSettled(service, live.signature, timeoutMs = 900L)
                 ok = service.setTextOnFocused(text)
@@ -527,14 +596,14 @@ object ScreenTools {
             return runtime.incident("no_input_field", "No editable field focused", "Tap the input field first, then call type_text.")
         }
         // Settle the typed text first so submit verification only sees changes caused by submitting.
-        var (afterSnap, _) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        var afterSnap = runtime.awaitScreenSettled(service, beforeSnap.signature).snapshot
         var submitted = false
         var submitDispatched = false
         if (submit) {
             submitDispatched = service.submitFocused()
             val settled = runtime.awaitScreenSettled(service, afterSnap.signature)
-            afterSnap = settled.first
-            submitted = submitDispatched && settled.second
+            afterSnap = settled.snapshot
+            submitted = submitDispatched && settled.settled && settled.changed
         }
         val changed = afterSnap.signature != beforeSnap.signature
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
@@ -545,20 +614,22 @@ object ScreenTools {
             retries++
         }
         runtime.recordSuccess()
-        if (submitted) runtime.recordSubmitted(afterSnap.packageName)
+        if (submitDispatched) runtime.recordSubmitted(afterSnap.packageName)
         return buildJsonObject {
             put("ok", true)
+            put("postcondition_verified", false)
             put("typed", text)
             put("submitted", submitted)
             if (submit) put("submit_dispatched", submitDispatched)
             if (autoFocused != null) put("auto_focused", autoFocused)
             put("screen_changed", changed)
+            put("screen_settled", if (submit) submitted else true)
             if (submit && !submitted) {
                 put("submitted_verified", false)
-                put("note", "Text was typed, but submitting did not change the screen. Tap the Search/Enter/Go button or call press(...).")
+                put("note", if (submitDispatched) "Submit was dispatched but no screen change was observed. Inspect the current screen before deciding whether to retry." else "Text was typed, but submit was not dispatched. Inspect the current screen before retrying.")
             } else if (submitted) {
-                put("submitted_verified", true)
-                put("note", "Already submitted. Do NOT tap Search/Enter again — read the results on screen.")
+                put("submitted_verified", false)
+                put("note", "Submit action dispatched and screen changed. Inspect the result before claiming completion; do not immediately repeat it.")
             }
             put("screen", afterSnap.formatCompact())
         }
@@ -717,18 +788,17 @@ object ScreenTools {
         val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
         // Prefer native semantic scroll; if it returns false OR didn't change the screen, fall back to physical swipe.
         val semanticOk = service.semanticScroll(dir)
-        var (afterSnap, changed) = if (semanticOk) {
-            runtime.awaitScreenSettled(service, beforeSnap.signature)
-        } else {
-            beforeSnap to false
-        }
+        var settle = if (semanticOk) runtime.awaitScreenSettled(service, beforeSnap.signature) else null
+        var afterSnap = settle?.snapshot ?: beforeSnap
+        var changed = settle?.changed ?: false
         if (!semanticOk || !changed) {
             KoraOverlayFx.showSwipe(x1, y1, x2, y2, 320L)
             val ok = service.swipe(x1, y1, x2, y2, 320L)
             if (!ok) return runtime.incident("gesture_cancelled", "Scroll cancelled", "Retry scroll.")
             val settled = runtime.awaitScreenSettled(service, beforeSnap.signature)
-            afterSnap = settled.first
-            changed = settled.second
+            settle = settled
+            afterSnap = settled.snapshot
+            changed = settled.changed
         }
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
@@ -740,6 +810,8 @@ object ScreenTools {
         runtime.recordSuccess()
         return buildJsonObject {
             put("ok", true)
+            put("screen_settled", settle?.settled == true)
+            put("postcondition_verified", false)
             put("direction", dir)
             put("screen_changed", changed)
             runtime.loopWarning()?.let { put("loop_warning", it) }

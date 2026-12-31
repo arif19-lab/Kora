@@ -174,9 +174,16 @@ class KoraAccessibilityService : AccessibilityService() {
      * uses fast semantic ACTION_CLICK / ACTION_LONG_CLICK on native views first,
      * and falls back to physical touch (or touch-first on WebViews).
      */
-    suspend fun clickElement(el: ScreenElement, hold: Boolean = false, doubleTap: Boolean = false): Boolean {
-        if (doubleTap) return doubleTap(el.centerX.toFloat(), el.centerY.toFloat())
-        val node = findNodeByBounds(el.bounds)
+    suspend fun clickElement(
+        el: ScreenElement,
+        hold: Boolean = false,
+        doubleTap: Boolean = false,
+        requireCurrentMatch: Boolean = false,
+    ): Boolean {
+        val target = if (requireCurrentMatch) snapshot().currentTargetMatch(el) ?: return false else el
+        if (doubleTap) return doubleTap(target.centerX.toFloat(), target.centerY.toFloat())
+        val node = findNodeByBounds(target.bounds, exactOnly = requireCurrentMatch)
+        if (requireCurrentMatch && node == null) return false
         val inWeb = node?.className?.toString()?.contains("WebView", ignoreCase = true) == true
         if (node != null) {
             runCatching {
@@ -190,7 +197,7 @@ class KoraAccessibilityService : AccessibilityService() {
                 return true
             }
         }
-        val ok = tap(el.centerX.toFloat(), el.centerY.toFloat(), if (hold) 550L else 55L)
+        val ok = tap(target.centerX.toFloat(), target.centerY.toFloat(), if (hold) 550L else 55L)
         if (ok) return true
         if (node != null && inWeb) {
             val act = if (hold) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
@@ -229,7 +236,7 @@ class KoraAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun findNodeByBounds(target: android.graphics.Rect): AccessibilityNodeInfo? {
+    private fun findNodeByBounds(target: android.graphics.Rect, exactOnly: Boolean = false): AccessibilityNodeInfo? {
         var best: AccessibilityNodeInfo? = null
         var bestDist = Int.MAX_VALUE
         fun walk(node: AccessibilityNodeInfo?) {
@@ -239,6 +246,10 @@ class KoraAccessibilityService : AccessibilityService() {
             if (r == target && (node.isClickable || node.isLongClickable || node.isCheckable)) {
                 best = node
                 bestDist = 0
+                return
+            }
+            if (exactOnly) {
+                for (i in 0 until node.childCount) walk(node.getChild(i))
                 return
             }
             val dist = kotlin.math.abs(r.centerX() - target.centerX()) + kotlin.math.abs(r.centerY() - target.centerY())

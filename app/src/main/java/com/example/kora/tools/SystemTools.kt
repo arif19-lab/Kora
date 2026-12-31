@@ -89,10 +89,14 @@ object SystemTools {
         val ok = service.performGlobalAction(globalId)
         if (!ok) {
             if (action == "lock" && ShizukuHelper.runCommand("input keyevent 223").isSuccess) {
-                val (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
+                val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
+                val afterSnap = settle.snapshot
+                val changed = settle.changed
                 return buildJsonObject {
-                    put("ok", true)
-                    put("verified", changed)
+                    put("ok", settle.settled && changed)
+                    put("verified", false)
+                    put("screen_settled", settle.settled)
+                    put("postcondition_verified", false)
                     put("action", action)
                     put("method", "shizuku_keyevent")
                     put("screen_changed", changed)
@@ -102,11 +106,15 @@ object SystemTools {
             }
             return runtime.incident("action_failed", "System action '$action' was rejected by Android", "Try another method.")
         }
-        val (afterSnap, changed) = runtime.awaitScreenSettled(service, beforeSnap.signature)
-        if (changed || afterSnap.elements.isEmpty()) runtime.recordSuccess()
+        val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
+        val afterSnap = settle.snapshot
+        val changed = settle.changed
+        if (settle.settled && changed) runtime.recordSuccess()
         return buildJsonObject {
-            put("ok", changed || afterSnap.elements.isEmpty())
-            put("verified", changed)
+            put("ok", settle.settled && changed)
+            put("verified", false)
+            put("screen_settled", settle.settled)
+            put("postcondition_verified", false)
             put("action", action)
             put("screen_changed", changed)
             put("app", afterSnap.packageName)
@@ -193,12 +201,13 @@ object SystemTools {
         if (afterSnap.packageName == targetPkg && afterSnap.elements.isNotEmpty() && !stillLoading) {
             KoraOverlayFx.showScan()
         }
-        val opened = afterSnap.packageName == targetPkg
+        val opened = afterSnap.packageName == targetPkg && !stillLoading && afterSnap.elements.isNotEmpty()
         val changed = afterSnap.signature != beforeSnap.signature || opened
         if (opened) runtime.recordSuccess()
         return buildJsonObject {
             put("ok", opened)
             put("verified", opened)
+            put("screen_settled", !stillLoading && afterSnap.elements.isNotEmpty())
             put("opened", match.first)
             put("package", match.second)
             put("screen_changed", changed)

@@ -6,6 +6,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class ToolOutcome(
     val response: JsonObject,
@@ -15,6 +17,11 @@ data class ToolOutcome(
 /** Single source of truth for Kora's 13 fast Android direct tools. */
 object KoraToolRegistry {
     private val runtime = ToolRuntime()
+    private val actionApprovalMutex = Mutex()
+
+    suspend fun requestRiskApproval(action: String): Boolean = actionApprovalMutex.withLock {
+        com.example.kora.overlay.AgentHudOverlay.requestApproval(com.example.kora.KoraApp.instance, action)
+    }
 
     private val endCallSpec = ToolSpec(
         name = "end_call",
@@ -97,12 +104,12 @@ object KoraToolRegistry {
         val executorOn = com.example.kora.core.ExecutorProviderSettings.isExecutorAllowed(com.example.kora.KoraApp.instance)
         val autonomousRule = if (executorOn) {
             "\n\nExecutor routing rule (Allow Executor model is ON): For simple 1-step actions (open/close one app, toggle a setting, one tap), call the direct tool immediately. " +
-                "For ANY request with 2 or more steps (e.g. 'open A, go to B, then C', 'install and open', 'unlock and do X'), call execute_goal(goal=...) automatically. " +
-                "Only take over directly if execute_goal fails or says executor_disabled. " +
-                "NEVER claim an action succeeded unless a tool result in THIS turn confirmed ok=true — if the user says something didn't close or asks to check recent apps, call system_action(action='recents') and inspect the live screen."
+                "For short bounded workflows of 2-5 UI actions, call execute_goal(goal=...) automatically. For longer or open-ended workflows, use dispatch_task(goal=..., title=...), then poll task_status and read_task_result until a terminal state; do not start a duplicate task while one is active. This keeps the conversation responsive and allows cancellation. " +
+                "Only take over directly if the Executor reports a terminal failure/unverified result or says executor_disabled; do not restart the whole workflow after a partial result. " +
+                "Use the screen already open when it contains the requested control; inspect before navigating. A tool result ok=true confirms only that tool action, not the whole goal. Re-observe and verify the expected result before reporting success. If approval is denied or times out, do not retry."
         } else {
             "\n\nExecutor model is currently OFF: handle all phone actions directly using your own tools, " +
-                "and NEVER claim an action succeeded unless a tool result in THIS turn confirmed ok=true."
+                "Use the screen already open when it contains the requested control; inspect before navigating. Treat ok=true as action acknowledgement only; re-observe and verify the expected result before reporting success. If approval is denied or times out, do not retry."
         }
         return "Current local device date & time: $localNow. ALWAYS use this local time and date (never UTC).\n" +
             "Live phone state at call start: $state\n" +
@@ -320,7 +327,20 @@ object KoraToolRegistry {
     suspend fun execute(name: String, args: JsonObject): ToolOutcome {
         val started = System.currentTimeMillis()
         val service = KoraAccessibilityService.instance
-        val outcome = if (name.startsWith("mcp__")) {
+        val liveScreen = service?.let { runCatching { runtime.capture(it) }.getOrNull() }
+        val risk = ActionRiskPolicy.approvalReason(name, args, liveScreen)
+        val approved = risk == null || requestRiskApproval(risk)
+        val outcome = if (!approved) {
+            ToolOutcome(
+                buildJsonObject {
+                    put("ok", false)
+                    put("error", "approval_denied_or_timed_out")
+                    put("requires_confirmation", true)
+                    put("action", risk.orEmpty())
+                    put("note", "The user did not approve this action. Do not retry it or treat it as completed.")
+                },
+            )
+        } else if (name.startsWith("mcp__")) {
             ToolOutcome(com.example.kora.mcp.McpClientManager.callMcpTool(name, args))
         } else when (name) {
             "end_call" -> ToolOutcome(

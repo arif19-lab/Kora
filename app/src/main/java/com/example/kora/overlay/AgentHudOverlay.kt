@@ -14,6 +14,8 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.example.kora.accessibility.KoraAccessibilityService
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -29,6 +31,9 @@ object AgentHudOverlay {
     private var statusText: TextView? = null
     private var dotView: TextView? = null
     private var stopButtonView: TextView? = null
+    private var allowButtonView: TextView? = null
+    private var denyButtonView: TextView? = null
+    private var approval: CompletableDeferred<Boolean>? = null
     private var hideRunnable: Runnable? = null
 
     fun isCancelled(): Boolean = cancelled.get()
@@ -39,6 +44,7 @@ object AgentHudOverlay {
 
     fun requestStop() {
         cancelled.set(true)
+        approval?.complete(false)
         mainHandler.post {
             statusText?.text = "Stopping..."
             dotView?.setTextColor(Color.parseColor("#FF5C5C"))
@@ -50,6 +56,7 @@ object AgentHudOverlay {
         mainHandler.post {
             cancelPendingHide()
             ensureAttached(context)
+            if (approval?.isActive == true) return@post
             statusText?.text = compactMessage(message)
             dotView?.setTextColor(
                 if (cancelled.get()) Color.parseColor("#FF5C5C") else Color.parseColor("#4ADE80"),
@@ -66,6 +73,8 @@ object AgentHudOverlay {
         mainHandler.post {
             cancelPendingHide()
             ensureAttached(context)
+            allowButtonView?.visibility = android.view.View.GONE
+            denyButtonView?.visibility = android.view.View.GONE
             statusText?.text = compactMessage(message)
             dotView?.setTextColor(Color.parseColor("#4ADE80"))
             stopButtonView?.visibility = android.view.View.GONE
@@ -74,14 +83,52 @@ object AgentHudOverlay {
         }
     }
 
+    suspend fun requestApproval(context: Context, action: String, timeoutMs: Long = 60_000L): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        mainHandler.post {
+            if (approval?.isActive == true) {
+                answer.complete(false)
+                return@post
+            }
+            ensureAttached(context)
+            if (hudView == null || allowButtonView == null || denyButtonView == null) {
+                answer.complete(false)
+                return@post
+            }
+            approval = answer
+            cancelPendingHide()
+            statusText?.text = compactMessage("Allow: $action?")
+            dotView?.setTextColor(Color.parseColor("#FBBF24"))
+            stopButtonView?.visibility = android.view.View.VISIBLE
+            allowButtonView?.visibility = android.view.View.VISIBLE
+            denyButtonView?.visibility = android.view.View.VISIBLE
+            hudView?.visibility = android.view.View.VISIBLE
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs) { answer.await() } == true
+        } finally {
+            mainHandler.post {
+                if (approval === answer) approval = null
+                allowButtonView?.visibility = android.view.View.GONE
+                denyButtonView?.visibility = android.view.View.GONE
+                if (hudView != null) scheduleHide(1_800L)
+            }
+        }
+    }
+
     fun hide() {
         mainHandler.post {
             cancelPendingHide()
             val v = hudView ?: return@post
+            approval?.complete(false)
+            approval = null
             runCatching { wm?.removeView(v) }
             hudView = null
             statusText = null
             dotView = null
+            stopButtonView = null
+            allowButtonView = null
+            denyButtonView = null
             wm = null
         }
     }
@@ -151,9 +198,27 @@ object AgentHudOverlay {
             setOnClickListener { requestStop() }
         }
 
+        fun approvalButton(text: String, color: String, bg: String, result: Boolean) = TextView(useContext).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(Color.parseColor(color))
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor(bg))
+            }
+            visibility = android.view.View.GONE
+            setOnClickListener { approval?.complete(result) }
+        }
+        val allowBtn = approvalButton("Allow", "#BBF7D0", "#334ADE80", true)
+        val denyBtn = approvalButton("Deny", "#FCA5A5", "#33FF5C5C", false)
+
         pill.addView(dot)
         pill.addView(label)
         pill.addView(stopBtn)
+        pill.addView(allowBtn)
+        pill.addView(denyBtn)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -175,6 +240,8 @@ object AgentHudOverlay {
             statusText = label
             dotView = dot
             stopButtonView = stopBtn
+            allowButtonView = allowBtn
+            denyButtonView = denyBtn
         }
     }
 

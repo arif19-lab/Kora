@@ -28,7 +28,7 @@ object AgentTaskBridge {
         val taskId: String,
         val title: String,
         val goal: String,
-        val status: String, // running | done | failed | cancelled
+        val status: String, // pending | observing | planning | executing | waiting | verifying | verified | failed | unverified | cancelled
         val providerUsed: String = "",
         val fallbackReason: String = "",
         val stepsTaken: Int = 0,
@@ -41,9 +41,13 @@ object AgentTaskBridge {
     private var activeJob: Job? = null
 
     @Volatile
+    private var activeTaskId: String? = null
+
+    @Volatile
     private var lastRecord: TaskRecord? = null
 
     private val records = LinkedHashMap<String, TaskRecord>()
+    private val activeStates = setOf("pending", "observing", "planning", "executing", "waiting", "verifying")
 
     val specs: List<ToolSpec> = listOf(
         ToolSpec(
@@ -84,36 +88,49 @@ object AgentTaskBridge {
         val title = args.strArg("title").trim().ifBlank { goal.take(40) }
         val taskId = "task_${UUID.randomUUID().toString().take(8)}"
 
-        activeJob?.cancel()
+        val runningId = activeTaskId
+        if (activeJob?.isCompleted == false && runningId != null) {
+            return buildJsonObject {
+                put("ok", false)
+                put("error", "task_already_running")
+                put("task_id", runningId)
+                put("note", "Cancel or finish the active task before starting another one.")
+            }
+        }
+
         AgentHudOverlay.resetCancel()
-        val initial = TaskRecord(taskId = taskId, title = title, goal = goal, status = "running")
+        activeTaskId = taskId
+        val initial = TaskRecord(taskId = taskId, title = title, goal = goal, status = "pending")
         record(initial)
 
         activeJob = scope.launch {
             try {
-                val res = TaskExecutor.runGoal(service, runtime, buildJsonObject { put("goal", goal) })
+                val res = TaskExecutor.runGoal(service, runtime, buildJsonObject { put("goal", goal) }) { state ->
+                    record(initial.copy(status = state.name.lowercase()), updateLatest = activeTaskId == taskId)
+                }
                 val ok = (res["ok"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
                 val stopped = (res["stopped_by_user"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+                val resultStatus = (res["status"] as? JsonPrimitive)?.content?.lowercase()
+                    ?: if (ok) "verified" else if (stopped) "cancelled" else "unverified"
                 val provider = (res["provider_used"] as? JsonPrimitive)?.content.orEmpty()
                 val fallback = (res["fallback_reason"] as? JsonPrimitive)?.content.orEmpty()
                 val steps = (res["steps_taken"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                val status = when {
-                    stopped -> "cancelled"
-                    ok -> "done"
-                    else -> "failed"
-                }
                 record(
                     initial.copy(
-                        status = status,
+                        status = resultStatus,
                         providerUsed = provider,
                         fallbackReason = fallback,
                         stepsTaken = steps,
                         resultJson = res.toString(),
                         finishedAtMs = System.currentTimeMillis(),
                     ),
+                    updateLatest = activeTaskId == taskId,
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
-                record(initial.copy(status = "cancelled", finishedAtMs = System.currentTimeMillis()))
+                record(
+                    initial.copy(status = "cancelled", finishedAtMs = System.currentTimeMillis()),
+                    updateLatest = activeTaskId == taskId,
+                )
                 throw e
             } catch (e: Exception) {
                 KoraLog.warn("bridge", "dispatch_task failed: ${e.message}")
@@ -123,6 +140,7 @@ object AgentTaskBridge {
                         resultJson = buildJsonObject { put("ok", false); put("error", e.message ?: "error") }.toString(),
                         finishedAtMs = System.currentTimeMillis(),
                     ),
+                    updateLatest = activeTaskId == taskId,
                 )
             }
         }
@@ -130,7 +148,8 @@ object AgentTaskBridge {
         return buildJsonObject {
             put("ok", true)
             put("task_id", taskId)
-            put("status", "running")
+            put("status", "pending")
+            put("execution_state", "PENDING")
             put("title", title)
         }
     }
@@ -156,11 +175,13 @@ object AgentTaskBridge {
                 put("title", rec.title)
                 put("goal", rec.goal)
                 put("status", rec.status)
+                put("execution_state", rec.status.uppercase())
                 put("provider_used", rec.providerUsed.ifBlank { lastReport?.providerUsed.orEmpty() })
                 if (rec.fallbackReason.isNotBlank()) put("fallback_reason", rec.fallbackReason)
                 put("steps_taken", rec.stepsTaken)
             } else if (lastReport != null) {
-                put("status", if (lastReport.ok) "done" else "failed")
+                put("status", lastReport.status.lowercase())
+                put("execution_state", lastReport.status)
                 put("goal", lastReport.goal)
                 put("provider_used", lastReport.providerUsed)
                 put("steps_taken", lastReport.steps)
@@ -173,18 +194,33 @@ object AgentTaskBridge {
     }
 
     fun cancel(args: JsonObject): JsonObject {
-        val job = activeJob
-        val rec = synchronized(records) { lastRecord }
-        AgentHudOverlay.requestStop()
-        val hadRunning = job != null && job.isActive
-        job?.cancel()
-        if (rec != null && rec.status == "running") {
-            record(rec.copy(status = "cancelled", finishedAtMs = System.currentTimeMillis()))
+        val requestedId = args.strArg("task_id").trim()
+        val taskId = requestedId.ifEmpty { activeTaskId.orEmpty() }
+        val rec = synchronized(records) { records[taskId] }
+        val job = if (taskId.isNotEmpty() && taskId == activeTaskId) activeJob else null
+        if (rec == null) {
+            return buildJsonObject {
+                put("ok", requestedId.isEmpty())
+                put("cancelled", false)
+                if (requestedId.isNotEmpty()) { put("error", "task_not_found"); put("task_id", requestedId) }
+            }
         }
+        if (job == null || !job.isActive || rec.status !in activeStates) {
+            return buildJsonObject {
+                put("ok", true)
+                put("cancelled", false)
+                put("task_id", rec.taskId)
+                put("status", rec.status)
+            }
+        }
+        AgentHudOverlay.requestStop()
+        job.cancel()
+        record(rec.copy(status = "cancelled", finishedAtMs = System.currentTimeMillis()))
         return buildJsonObject {
             put("ok", true)
-            put("cancelled", hadRunning)
-            if (rec != null) put("task_id", rec.taskId)
+            put("cancelled", true)
+            put("task_id", rec.taskId)
+            put("status", "cancelled")
         }
     }
 
@@ -220,6 +256,7 @@ object AgentTaskBridge {
             put("ok", true)
             put("task_id", rec.taskId)
             put("status", rec.status)
+            put("execution_state", rec.status.uppercase())
             put("provider_used", rec.providerUsed)
             if (rec.fallbackReason.isNotBlank()) put("fallback_reason", rec.fallbackReason)
             put("offset", safeOffset)
@@ -229,10 +266,10 @@ object AgentTaskBridge {
         }
     }
 
-    private fun record(entry: TaskRecord) {
+    private fun record(entry: TaskRecord, updateLatest: Boolean = true) {
         synchronized(records) {
             records[entry.taskId] = entry
-            lastRecord = entry
+            if (updateLatest) lastRecord = entry
             while (records.size > 12) {
                 val oldest = records.keys.firstOrNull() ?: break
                 records.remove(oldest)

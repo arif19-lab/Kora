@@ -1,6 +1,7 @@
 package com.example.kora.tools
 
 import com.example.kora.core.AppMemory
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -246,6 +247,84 @@ class MacroAndLockToolsTest {
             },
         )
         assertFalse(ToolRuntime.isLoadingScreen(realUi))
+    }
+
+    @Test
+    fun completionRequiresExactEvidenceFromObservedScreen() {
+        val snap = com.example.kora.accessibility.ScreenSnapshot(
+            packageName = "com.example.chat",
+            width = 1080,
+            height = 2400,
+            elements = listOf(
+                com.example.kora.accessibility.ScreenElement(
+                    index = 1,
+                    label = "Message sent to Imran",
+                    role = "text",
+                    bounds = android.graphics.Rect(0, 0, 100, 50),
+                    clickable = false,
+                    editable = false,
+                    scrollable = false,
+                    checked = null,
+                    resourceId = "",
+                    positionTag = "mid-center",
+                ),
+            ),
+        )
+        assertTrue(TaskExecutor.hasVisibleEvidence("Send message to Imran", "Message sent to Imran", snap))
+        assertTrue(TaskExecutor.hasVisibleEvidence("Send message to Imran", "  Message   sent to Imran ", snap))
+        assertFalse(TaskExecutor.hasVisibleEvidence("Send message to Imran", "Message sent", snap.copy(elements = emptyList())))
+        assertFalse(TaskExecutor.hasVisibleEvidence("Send message to Imran", "com.example.chat", snap))
+        assertFalse(TaskExecutor.hasVisibleEvidence("Send message to Imran", "  ", snap))
+        assertFalse(TaskExecutor.hasVisibleEvidence("Send message to Imran", "Send", snap.copy(elements = listOf(snap.elements.single().copy(label = "Send")))))
+    }
+
+    @Test
+    fun executionStateCannotPromoteFailureOrUnverifiedToVerified() {
+        val tracker = ExecutionStateTracker()
+        assertTrue(tracker.move(ExecutionState.OBSERVING))
+        assertTrue(tracker.move(ExecutionState.PLANNING))
+        assertTrue(tracker.move(ExecutionState.UNVERIFIED))
+        assertFalse(tracker.move(ExecutionState.VERIFIED))
+
+        val failed = ExecutionStateTracker(ExecutionState.PLANNING)
+        assertTrue(failed.move(ExecutionState.FAILED))
+        assertFalse(failed.move(ExecutionState.VERIFIED))
+    }
+
+    @Test
+    fun irreversibleUiActionsRequireAnIndependentApprovalDecision() {
+        val send = kotlinx.serialization.json.buildJsonObject {
+            put("number", "Send")
+            put("confirmed", true)
+        }
+        val sendButton = com.example.kora.accessibility.ScreenSnapshot(
+            "chat",
+            listOf(com.example.kora.accessibility.ScreenElement(
+                index = 1, label = "Send", role = "button", bounds = android.graphics.Rect(0, 0, 100, 80),
+                clickable = true, editable = false, scrollable = false, checked = null, resourceId = "", positionTag = "bottom-right",
+            )),
+            1080,
+            2400,
+        )
+        assertTrue(ActionRiskPolicy.approvalReason("press", send, sendButton) != null)
+        assertTrue(ActionRiskPolicy.approvalReason("type_text", kotlinx.serialization.json.buildJsonObject {
+            put("text", "Hello")
+            put("submit", true)
+        }, sendButton.copy(elements = sendButton.elements + sendButton.elements.first().copy(index = 2, label = "Message", editable = true))) != null)
+        assertEquals(null, ActionRiskPolicy.approvalReason("press", kotlinx.serialization.json.buildJsonObject {
+            put("number", "Settings")
+            put("confirmed", true)
+        }, sendButton))
+    }
+
+    @Test
+    fun visualCoordinateObservationIsOneShotAndExpires() {
+        val runtime = ToolRuntime()
+        runtime.recordVisualObservation("screen-a", nowMs = 100L)
+        assertEquals("screen-a", runtime.consumeVisualObservation(nowMs = 101L))
+        assertEquals(null, runtime.consumeVisualObservation(nowMs = 102L))
+        runtime.recordVisualObservation("screen-b", nowMs = 100L)
+        assertEquals(null, runtime.consumeVisualObservation(nowMs = 10_101L))
     }
 
     @Test
