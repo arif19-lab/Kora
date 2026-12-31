@@ -64,8 +64,8 @@ class ToolRuntime {
     ): Pair<ScreenSnapshot, Boolean> {
         val start = SystemClock.uptimeMillis()
         val since = service.lastEvent
-        val startWindow = 180L
-        val quietWindow = 120L
+        val startWindow = 320L
+        val quietWindow = 160L
         while (true) {
             val now = SystemClock.uptimeMillis()
             val last = service.lastEvent
@@ -209,8 +209,15 @@ class ToolRuntime {
         if (q.isEmpty()) return null
         val pool = if (excludeEditable) elements.filter { !it.editable } else elements
         val variants = labelVariants(q)
+
+        // Filter out nodes vetoed by MistakeRuleEngine (-600 score)
+        val validPool = pool.filter { el ->
+            val adj = MistakeRuleEngine.computeAdjustment("", query, el, 1080, 2400)
+            adj > -500
+        }
+
         fun pick(match: (String) -> Boolean): ScreenElement? {
-            val hits = pool.filter { match(normalizeLabel(it.label)) }
+            val hits = validPool.filter { match(normalizeLabel(it.label)) }
             return hits.firstOrNull { it.clickable && !it.editable }
                 ?: hits.firstOrNull { !it.editable }
                 ?: hits.firstOrNull()
@@ -219,8 +226,14 @@ class ToolRuntime {
         pick { it in variants }?.let { return it }
         // Starts with tier
         pick { n -> variants.any { n.startsWith(it) } }?.let { return it }
+        // Substring before " · "
+        val beforeDot = query.substringBefore(" · ").trim()
+        if (beforeDot.isNotEmpty() && beforeDot != query) {
+            val dotVariants = labelVariants(normalizeLabel(beforeDot))
+            pick { it in dotVariants }?.let { return it }
+        }
         // Contains match tier (excluding editable fields so short words like "Alarm" do not accidentally match "Alarm name" input)
-        val nonEditablePool = pool.filter { !it.editable }
+        val nonEditablePool = validPool.filter { !it.editable }
         fun pickNonEditable(match: (String) -> Boolean): ScreenElement? {
             val hits = nonEditablePool.filter { match(normalizeLabel(it.label)) }
             return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
@@ -228,8 +241,26 @@ class ToolRuntime {
         return pickNonEditable { n -> variants.any { n.contains(it) } }
     }
 
+    fun normalizeDigits(raw: String): String = buildString {
+        raw.forEach { ch ->
+            when (ch) {
+                '০', '०' -> append('0')
+                '১', '१' -> append('1')
+                '২', '२' -> append('2')
+                '৩', '३' -> append('3')
+                '৪', '४' -> append('4')
+                '৫', '५' -> append('5')
+                '৬', '६' -> append('6')
+                '৭', '७' -> append('7')
+                '৮', '८' -> append('8')
+                '৯', '९' -> append('9')
+                else -> append(ch)
+            }
+        }
+    }
+
     private fun normalizeLabel(raw: String): String =
-        raw.trim().lowercase()
+        normalizeDigits(raw.trim().lowercase())
             .map { ch -> SYMBOL_ALIASES[ch] ?: ch }
             .joinToString("")
             .replace(Regex("\\s+"), " ")

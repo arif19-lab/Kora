@@ -3,105 +3,105 @@
   "kind": "call",
   "tool": "see",
   "arg": "",
-  "out": "app=com.android.launcher\ncan_tap: TikTok | ChatGPT | Calculator | YouTube | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
-  "ms": 317
- },
- {
-  "kind": "call",
-  "tool": "do",
-  "arg": "open=Settings",
-  "out": "ok=true\ndid=open Settings\nchanged=true\napp=com.android.settings\ncan_tap: Sounds & vibration | Notifications & Quick Settings | Security & privacy | Safety & emergency | Location | Digital Wellbeing & parental controls | Apps | Battery | Accessibility & convenience | System & update | About device | Users & accounts | Google | realme Lab\nblocked: -",
-  "ms": 766
- },
- {
-  "kind": "call",
-  "tool": "find",
-  "arg": "Display & brightness",
-  "out": "found=true\nlabel=Display & brightness\nafter_scroll=0\napp=com.android.settings\ncan_tap: NickName013T390N629Q01 | Wi-Fi | Bluetooth | Mobile network | Connection & sharing | Wallpapers & style | Home screen & Lock screen | Display & brightness | Sounds & vibration\nblocked: Airplane mode",
-  "ms": 3270
- },
- {
-  "kind": "call",
-  "tool": "do",
-  "arg": "press=Display & brightness",
-  "out": "ok=true\ndid=press Display & brightness\nchanged=true\napp=com.android.settings\ncan_tap: Navigate up | Display & brightness | Light mode | not selected | Dark mode | selected | Scheduled | Dark mode settings | Brightness | 834,Brightness | Screen color mode | Eye Comfort | Font | Display size\nblocked: -",
-  "ms": 697
- },
- {
-  "kind": "call",
-  "tool": "do",
-  "arg": "back",
-  "out": "ok=true\ndid=back\nchanged=true\napp=com.android.settings\ncan_tap: NickName013T390N629Q01 | Wi-Fi | Bluetooth | Mobile network | Connection & sharing | Wallpapers & style | Home screen & Lock screen | Display & brightness | Sounds & vibration\nblocked: Airplane mode",
-  "ms": 1517
- },
- {
-  "kind": "call",
-  "tool": "do",
-  "arg": "home",
-  "out": "ok=true\ndid=home\napp=com.android.launcher\ncan_tap: TikTok | ChatGPT | Calculator | YouTube | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
-  "ms": 618
- },
- {
-  "kind": "call",
-  "tool": "see",
-  "arg": "",
-  "out": "app=com.android.launcher\ncan_tap: TikTok | ChatGPT | Calculator | YouTube | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
-  "ms": 139
+  "out": "app=com.android.launcher\ncan_tap: RustDesk | Shizuku | GP Menu | Banglalink | Antigravity | Mika | Kora | Deepx | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
+  "ms": 549
  },
  {
   "kind": "call",
   "tool": "do",
   "arg": "open=Settings",
   "out": "ok=true\ndid=open Settings\nchanged=true\napp=com.android.settings\ncan_tap: NickName013T390N629Q01 | Wi-Fi | Bluetooth | Mobile network | Connection & sharing | Wallpapers & style | Home screen & Lock screen | Display & brightness | Sounds & vibration\nblocked: Airplane mode",
-  "ms": 598
+  "ms": 721
+ },
+ {
+  "kind": "call",
+  "tool": "do",
+  "arg": "press=Display & brightness",
+  "out": "ok=true\ndid=press Display & brightness\nchanged=true\napp=com.android.settings\ncan_tap: Navigate up | Display & brightness | Light mode | not selected | Dark mode | selected | Scheduled | Dark mode settings | Brightness | 293,Brightness | Screen color mode | Eye Comfort | Font | Display size\nblocked: -",
+  "ms": 1088
+ },
+ {
+  "kind": "call",
+  "tool": "do",
+  "arg": "back",
+  "out": "ok=true\ndid=back\nchanged=true\napp=com.android.settings\ncan_tap: NickName013T390N629Q01 | Wi-Fi | Bluetooth | Mobile network | Connection & sharing | Wallpapers & style | Home screen & Lock screen | Display & brightness | Sounds & vibration\nblocked: Airplane mode",
+  "ms": 1215
+ },
+ {
+  "kind": "call",
+  "tool": "do",
+  "arg": "home",
+  "out": "ok=true\ndid=home\napp=com.android.launcher\ncan_tap: RustDesk | Shizuku | GP Menu | Banglalink | Antigravity | Mika | Kora | Deepx | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
+  "ms": 456
+ },
+ {
+  "kind": "call",
+  "tool": "see",
+  "arg": "",
+  "out": "app=com.android.launcher\ncan_tap: RustDesk | Shizuku | GP Menu | Banglalink | Antigravity | Mika | Kora | Deepx | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
+  "ms": 111
+ },
+ {
+  "kind": "call",
+  "tool": "do",
+  "arg": "open=Settings",
+  "out": "ok=true\ndid=open Settings\nchanged=true\napp=com.android.settings\ncan_tap: NickName013T390N629Q01 | Wi-Fi | Bluetooth | Mobile network | Connection & sharing | Wallpapers & style | Home screen & Lock screen | Display & brightness | Sounds & vibration\nblocked: Airplane mode",
+  "ms": 736
  },
  {
   "kind": "call",
   "tool": "find",
   "arg": "About device",
   "out": "found=true\nlabel=About device\nafter_scroll=1\napp=com.android.settings\ncan_tap: Sounds & vibration | Notifications & Quick Settings | Security & privacy | Safety & emergency | Location | Digital Wellbeing & parental controls | Apps | Battery | Accessibility & convenience | System & update | About device | Users & accounts | Google | realme Lab\nblocked: -",
-  "ms": 3007
+  "ms": 2742
  },
  {
   "kind": "call",
   "tool": "do",
   "arg": "press=About device",
   "out": "ok=true\ndid=press About device\nchanged=true\napp=com.android.settings\ncan_tap: Navigate up | About device | C55 | Device name | Storage | Processor | MediaTek Helio G88 | Battery | 5000 mAh (TYP) | RAM | Cameras | Front 8MP | Rear 64MP+2MP | Performance booster | Display | 17.07 cm\nblocked: -",
-  "ms": 1224
+  "ms": 1024
  },
  {
   "kind": "call",
   "tool": "do",
   "arg": "back",
   "out": "ok=true\ndid=back\nchanged=true\napp=com.android.settings\ncan_tap: Sounds & vibration | Notifications & Quick Settings | Security & privacy | Safety & emergency | Location | Digital Wellbeing & parental controls | Apps | Battery | Accessibility & convenience | System & update | About device | Users & accounts | Google | realme Lab\nblocked: -",
-  "ms": 1320
+  "ms": 959
  },
  {
   "kind": "call",
   "tool": "do",
   "arg": "home",
-  "out": "ok=true\ndid=home\napp=com.android.launcher\ncan_tap: TikTok | ChatGPT | Calculator | YouTube | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
-  "ms": 561
+  "out": "ok=true\ndid=home\napp=com.android.launcher\ncan_tap: RustDesk | Shizuku | GP Menu | Banglalink | Antigravity | Mika | Kora | Deepx | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
+  "ms": 365
  },
  {
   "kind": "call",
   "tool": "see",
   "arg": "",
-  "out": "app=com.android.launcher\ncan_tap: TikTok | ChatGPT | Calculator | YouTube | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
-  "ms": 134
+  "out": "app=com.android.launcher\ncan_tap: RustDesk | Shizuku | GP Menu | Banglalink | Antigravity | Mika | Kora | Deepx | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
+  "ms": 123
  },
  {
   "kind": "call",
   "tool": "do",
   "arg": "open=Clock",
-  "out": "ok=true\ndid=open Clock\nchanged=true\napp=com.coloros.alarmclock\ncan_tap: Alarm | No alarms | Alarm | World clock | Stopwatch | Timer\nblocked: -",
-  "ms": 701
+  "out": "ok=true\ndid=open Clock\nchanged=true\napp=com.coloros.alarmclock\ncan_tap: Bangladesh Standard Time | Thu, Dec 31 | Dhaka | London | Sydney | content layout | Alarm | World clock | Stopwatch | Timer\nblocked: -",
+  "ms": 769
+ },
+ {
+  "kind": "call",
+  "tool": "do",
+  "arg": "press=Alarm",
+  "out": "ok=true\ndid=press Alarm\nchanged=true\napp=com.coloros.alarmclock\ncan_tap: No alarms | Alarm | Alarm | World clock | Stopwatch | Timer\nblocked: -",
+  "ms": 694
  },
  {
   "kind": "call",
   "tool": "do",
   "arg": "home",
-  "out": "ok=true\ndid=home\napp=com.android.launcher\ncan_tap: TikTok | ChatGPT | Calculator | YouTube | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
-  "ms": 509
+  "out": "ok=true\ndid=home\napp=com.android.launcher\ncan_tap: RustDesk | Shizuku | GP Menu | Banglalink | Antigravity | Mika | Kora | Deepx | Phone | Messages | Settings | Chrome | Play Store\nblocked: -",
+  "ms": 458
  }
 ]

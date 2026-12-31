@@ -168,17 +168,18 @@ object ScreenTools {
     }
 
     suspend fun press(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
-        val expected = args.strArg("expected_label")
-        val target = args.strArg("number").ifEmpty { args.strArg("target") }.ifEmpty { args.strArg("label") }.ifEmpty { expected }
+        val expected = runtime.normalizeDigits(args.strArg("expected_label"))
+        val rawTarget = args.strArg("number").ifEmpty { args.strArg("target") }.ifEmpty { args.strArg("label") }.ifEmpty { expected }
+        val target = runtime.normalizeDigits(rawTarget)
         if (target.isEmpty()) return runtime.incident("invalid_args", "Missing number/label", "Pass #index or label.")
 
         var (el, beforeSnap) = runtime.resolveElement(service, target, expected)
 
-        // Fast Back Alias: if target is "back", check for "Navigate up" / "Back" node, otherwise execute GLOBAL_ACTION_BACK instantly
+        // Fast Back Alias: if target is "back", check for clickable "Navigate up" / "Back" node, otherwise execute GLOBAL_ACTION_BACK instantly
         if (target.lowercase() == "back" || expected.lowercase() == "back") {
             val backEl = runtime.findByLabel(beforeSnap.elements, "Navigate up")
                 ?: runtime.findByLabel(beforeSnap.elements, "Back")
-            if (backEl != null) {
+            if (backEl != null && backEl.clickable) {
                 el = backEl
             } else {
                 val globBack = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
@@ -505,7 +506,7 @@ object ScreenTools {
     }
 
     suspend fun typeText(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
-        val text = args.strArg("text")
+        val text = runtime.normalizeDigits(args.strArg("text"))
         val submit = args.boolArg("submit")
         if (text.isEmpty()) return runtime.incident("invalid_args", "Empty text", "Provide text to type.")
         val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)

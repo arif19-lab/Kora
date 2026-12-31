@@ -842,40 +842,35 @@ fun McpSettingsScreen(onBack: () -> Unit) {
             }
         } else {
             // --- KORA CONNECT COMPUTER (INBOUND MCP SERVER) ---
-            val statusColor = if (srv.running) okColor else c.ink3
+            Spacer(Modifier.height(14.dp))
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(cardBg)
-                    .border(1.dp, if (srv.running) okColor.copy(alpha = 0.35f) else c.hair, RoundedCornerShape(20.dp))
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val statusColor = if (srv.running) okColor else c.ink3
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(cardBg)
+                        .border(1.dp, if (srv.running) okColor.copy(alpha = 0.35f) else c.hair, RoundedCornerShape(20.dp))
+                        .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor))
-                        Column {
-                            Text(
-                                text = if (srv.running) "Listening on :${srv.port}" else "Server stopped",
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = c.ink,
-                            )
-                            Text(
-                                text = "${srv.requestCount} requests · ${if (srv.localOnly) "USB / localhost" else "LAN Wi-Fi"}",
-                                fontSize = 11.5.sp,
-                                color = c.ink3,
-                            )
-                        }
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (srv.running) "Listening on :${srv.port}" else "Server stopped",
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.ink,
+                        )
+                        Text(
+                            text = "${srv.requestCount} requests · ${if (srv.localOnly) "USB / localhost" else "LAN Wi-Fi"}",
+                            fontSize = 11.5.sp,
+                            color = c.ink3,
+                        )
                     }
                     KoraStyleSwitch(
                         checked = srv.running,
@@ -885,156 +880,153 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                 if (srv.lastError.isNotEmpty()) {
                     Text(srv.lastError, fontSize = 12.sp, color = c.bad)
                 }
-            }
 
-            GroupLabel("Transport")
-            Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pillBg).padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf("USB (ADB)" to true, "Network (Wi-Fi)" to false).forEach { (label, isLocal) ->
-                    val active = srv.localOnly == isLocal
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (active) cardBg else Color.Transparent)
-                            .clickable { KoraMcpServer.updateConfig(ctx, srv.port, isLocal) }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, fontSize = 12.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) c.ink else c.ink3)
-                    }
-                }
-            }
-
-            GroupLabel("Setup guide")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(cardBg)
-                    .border(1.dp, c.hair, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (srv.localOnly) {
-                    val adbCmd = "adb forward tcp:${srv.port} tcp:${srv.port}"
-                    Text("1. Forward port over USB:", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
-                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pillBg).padding(10.dp)) {
-                        Text(adbCmd, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.ink)
-                    }
-                    OutlinedButton(
-                        onClick = { copyText("ADB command", adbCmd) },
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, c.hair),
-                    ) {
-                        Text("Copy ADB command", fontSize = 12.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Text("Paste into Claude / Cursor / Antigravity MCP config:", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pillBg).padding(10.dp)) {
-                    Text(KoraMcpServer.endpointUrl(), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.ink2)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { copyText("MCP JSON", KoraMcpServer.configSnippet()) },
-                        modifier = Modifier.weight(1f).height(42.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                    ) {
-                        Text("Copy MCP JSON", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = { copyText("Endpoint URL", KoraMcpServer.endpointUrl()) },
-                        modifier = Modifier.height(42.dp),
-                        shape = RoundedCornerShape(11.dp),
-                        border = BorderStroke(1.dp, c.hair),
-                    ) {
-                        Text("Copy URL", fontSize = 12.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            GroupCard {
-                ListRow(
-                    icon = KoraIcons.Gear,
-                    title = "Advanced",
-                    subtitle = "Port, Bearer token & task log (${logs.size})",
-                    first = true,
-                    onClick = { showAdvanced = !showAdvanced },
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pillBg).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    RowValue(if (showAdvanced) "Hide" else "Show", ValueTone.Plain)
+                    listOf("USB (ADB)" to true, "Network (Wi-Fi)" to false).forEach { (label, isLocal) ->
+                        val active = srv.localOnly == isLocal
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) cardBg else Color.Transparent)
+                                .clickable { KoraMcpServer.updateConfig(ctx, srv.port, isLocal) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, fontSize = 12.5.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = if (active) c.ink else c.ink3)
+                        }
+                    }
                 }
-            }
 
-            if (showAdvanced) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardBg)
+                        .border(1.dp, c.hair, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (srv.localOnly) {
+                        val adbCmd = "adb forward tcp:${srv.port} tcp:${srv.port}"
+                        Text("1. Forward port over USB:", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
+                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pillBg).padding(10.dp)) {
+                            Text(adbCmd, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.ink)
+                        }
+                        OutlinedButton(
+                            onClick = { copyText("ADB command", adbCmd) },
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.hair),
+                        ) {
+                            Text("Copy ADB command", fontSize = 12.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Text("Paste into Claude / Cursor / Antigravity MCP config:", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink)
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pillBg).padding(10.dp)) {
+                        Text(KoraMcpServer.endpointUrl(), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.ink2)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { copyText("MCP JSON", KoraMcpServer.configSnippet()) },
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            shape = RoundedCornerShape(11.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                        ) {
+                            Text("Copy MCP JSON", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(
+                            onClick = { copyText("Endpoint URL", KoraMcpServer.endpointUrl()) },
+                            modifier = Modifier.height(42.dp),
+                            shape = RoundedCornerShape(11.dp),
+                            border = BorderStroke(1.dp, c.hair),
+                        ) {
+                            Text("Copy URL", fontSize = 12.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
                 GroupCard {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ListRow(
+                        icon = KoraIcons.Gear,
+                        title = "Advanced",
+                        subtitle = "Port, Bearer token & task log (${logs.size})",
+                        first = true,
+                        onClick = { showAdvanced = !showAdvanced },
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        RowValue(if (showAdvanced) "Hide" else "Show", ValueTone.Plain)
+                    }
+                }
+
+                if (showAdvanced) {
+                    GroupCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            OutlinedTextField(
-                                value = portDraft,
-                                onValueChange = { portDraft = it.filter { ch -> ch.isDigit() }.take(5) },
-                                modifier = Modifier.weight(1f),
-                                label = { Text("Port") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = fieldColors,
-                            )
-                            Button(
-                                onClick = {
-                                    val p = portDraft.toIntOrNull() ?: 8765
-                                    KoraMcpServer.updateConfig(ctx, p, srv.localOnly)
-                                    Toast.makeText(ctx, "Port saved: $p", Toast.LENGTH_SHORT).show()
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
-                                modifier = Modifier.height(48.dp),
-                            ) { Text("Apply", fontWeight = FontWeight.SemiBold) }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Bearer token", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.ink2)
-                                Text(ExecutorProviderSettings.maskApiKey(srv.token), fontSize = 12.sp, color = c.ink3)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = portDraft,
+                                    onValueChange = { portDraft = it.filter { ch -> ch.isDigit() }.take(5) },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text("Port") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = fieldColors,
+                                )
+                                Button(
+                                    onClick = {
+                                        val p = portDraft.toIntOrNull() ?: 8765
+                                        KoraMcpServer.updateConfig(ctx, p, srv.localOnly)
+                                        Toast.makeText(ctx, "Port saved: $p", Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                                    modifier = Modifier.height(48.dp),
+                                ) { Text("Apply", fontWeight = FontWeight.SemiBold) }
                             }
-                            Row {
-                                TextButton(onClick = { copyText("Bearer token", srv.token) }) {
-                                    Text("Copy", color = accent, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Bearer token", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = c.ink2)
+                                    Text(ExecutorProviderSettings.maskApiKey(srv.token), fontSize = 12.sp, color = c.ink3)
                                 }
-                                TextButton(onClick = { confirmRotate = true }) {
-                                    Text("Rotate", color = c.warn, fontWeight = FontWeight.SemiBold)
+                                Row {
+                                    TextButton(onClick = { copyText("Bearer token", srv.token) }) {
+                                        Text("Copy", color = accent, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    TextButton(onClick = { confirmRotate = true }) {
+                                        Text("Rotate", color = c.warn, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
-                        }
-                        if (logs.isNotEmpty()) {
-                            val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text("Recent calls", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink3)
-                                logs.take(10).forEach { log ->
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(
-                                            "${log.method}: ${log.detail}",
-                                            fontSize = 12.sp,
-                                            color = if (log.ok) c.ink else c.bad,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(fmt.format(Date(log.tsMs)), fontSize = 11.sp, color = c.ink3)
+                            if (logs.isNotEmpty()) {
+                                val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text("Recent calls", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.ink3)
+                                    logs.take(10).forEach { log ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                "${log.method}: ${log.detail}",
+                                                fontSize = 12.sp,
+                                                color = if (log.ok) c.ink else c.bad,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(fmt.format(Date(log.tsMs)), fontSize = 11.sp, color = c.ink3)
+                                        }
                                     }
                                 }
                             }

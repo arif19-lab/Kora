@@ -316,12 +316,35 @@ class KoraAccessibilityService : AccessibilityService() {
      */
     fun setTextOnFocused(text: String): Boolean {
         val target = findFocusedEditable() ?: return false
+        runCatching { target.refresh() }
+
+        val rawText = target.text?.toString().orEmpty()
+        val hintText = target.hintText?.toString().orEmpty()
+
+        // Ignore hint / placeholder text when evaluating existing field text
+        val isHintText = rawText.isNotEmpty() && (
+            rawText.equals(hintText, ignoreCase = true) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && target.isShowingHintText) ||
+            (rawText.length > 3 && (rawText.contains("search", ignoreCase = true) || rawText.contains("type a", ignoreCase = true)))
+        )
+        val existing = if (isHintText) "" else rawText
+
+        // 1. Exact match: requested text is already present in the field!
+        if (existing.isNotEmpty() && existing == text) return true
+
+        // 2. Incremental prefix match: field has "1234", requested text is "1234567" -> paste delta "567"
+        val payloadText = if (existing.isNotEmpty() && text.startsWith(existing)) {
+            text.substring(existing.length)
+        } else {
+            text
+        }
+
         val inWeb = target.className?.toString()?.contains("WebView", ignoreCase = true) == true
         val allowSetText = !('\n' in text) && !(inWeb && target.isMultiLine) &&
             target.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
 
         var applied = false
-        if (allowSetText) {
+        if (allowSetText && payloadText == text) {
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
@@ -329,15 +352,15 @@ class KoraAccessibilityService : AccessibilityService() {
             if (applied) {
                 runCatching { target.refresh() }
                 val actual = target.text?.toString().orEmpty()
-                if (!target.isPassword && actual != text && !actual.contains(text)) {
+                if (!target.isPassword && actual.isEmpty()) {
                     applied = false
                 }
             }
         }
         if (!applied) {
-            // Clipboard paste fallback for WebViews, multiline, and custom editors.
+            // Clipboard paste fallback for WebViews, multiline, custom editors, and incremental deltas.
             val cm = getSystemService(ClipboardManager::class.java)
-            cm?.setPrimaryClip(ClipData.newPlainText("kora", text))
+            cm?.setPrimaryClip(ClipData.newPlainText("kora", payloadText))
             applied = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         }
         return applied
