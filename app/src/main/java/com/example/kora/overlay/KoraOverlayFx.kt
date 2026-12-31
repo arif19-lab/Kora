@@ -89,13 +89,6 @@ object KoraOverlayFx {
         }
     }
 
-    fun showWakePulse(durationMs: Long = 1_150L) {
-        mainHandler.post {
-            ensureView()?.triggerWakePulse(durationMs)
-            scheduleIdleDetach(durationMs + 250L)
-        }
-    }
-
     fun showTarget(bounds: Rect, label: String, color: Int = COLOR_AMBER, durationMs: Long = 800L) {
         val copy = Rect(bounds)
         mainHandler.post {
@@ -163,16 +156,6 @@ object KoraOverlayFx {
         private var scanGoingDown = true
         private var scanStartedMs = 0L
         private var scanTotalMs = 650L
-        private var wakePulseActive = false
-        private var wakePulseProg = 0f
-        private var wakePulseLastNs = 0L
-        private var wakePulseInitDone = false
-        private var wakePulseAnim: ValueAnimator? = null
-        private val wakePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val wakePetalRect = RectF()
-        // Live physics state per particle: [x, y, vx, vy, sizeDp, colorIdx, kind(0=marble,1=petal,2=sand), rotDeg, spin, squash]
-        private val wakeParticles: Array<FloatArray> = Array(18 + 20 + 42) { FloatArray(10) }
-        private val wakeRnd = java.util.Random(2026L)
         private val scanPath = android.graphics.Path()
         private val scanRect = RectF()
         private val scanRotMatrix = android.graphics.Matrix()
@@ -332,64 +315,6 @@ object KoraOverlayFx {
             invalidate()
         }
 
-        fun triggerWakePulse(durationMs: Long) {
-            wakePulseAnim?.cancel()
-            wakePulseActive = true
-            wakePulseProg = 0f
-            wakePulseInitDone = false
-            wakePulseLastNs = System.nanoTime()
-            wakePulseAnim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = durationMs.coerceIn(500L, 1_500L)
-                interpolator = android.view.animation.PathInterpolator(0.42f, 0f, 0.58f, 1f)
-                addUpdateListener {
-                    wakePulseProg = it.animatedValue as Float
-                    invalidate()
-                }
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        wakePulseActive = false
-                        invalidate()
-                    }
-                })
-                start()
-            }
-        }
-
-        private fun initWakeParticles(w: Float, h: Float) {
-            val cx = w / 2f
-            val cy = h / 2f
-            val scale = dp
-            for (i in wakeParticles.indices) {
-                val pt = wakeParticles[i]
-                val kind = when {
-                    i < 18 -> 0f
-                    i < 38 -> 1f
-                    else -> 2f
-                }
-                val angle = (wakeRnd.nextFloat() * Math.PI * 2.0).toFloat()
-                val speedPx = when (kind) {
-                    0f -> (520f + wakeRnd.nextFloat() * 580f) * scale
-                    1f -> (360f + wakeRnd.nextFloat() * 480f) * scale
-                    else -> (240f + wakeRnd.nextFloat() * 680f) * scale
-                }
-                pt[0] = cx
-                pt[1] = cy
-                pt[2] = kotlin.math.cos(angle.toDouble()).toFloat() * speedPx
-                pt[3] = kotlin.math.sin(angle.toDouble()).toFloat() * speedPx - (if (kind == 0f) 240f else 150f) * scale
-                pt[4] = when (kind) {
-                    0f -> 9.0f + wakeRnd.nextFloat() * 10.5f
-                    1f -> 7.5f + wakeRnd.nextFloat() * 8.0f
-                    else -> 2.0f + wakeRnd.nextFloat() * 3.0f
-                }
-                pt[5] = wakeRnd.nextInt(6).toFloat()
-                pt[6] = kind
-                pt[7] = Math.toDegrees(angle.toDouble()).toFloat()
-                pt[8] = (wakeRnd.nextFloat() - 0.5f) * 440f
-                pt[9] = 0f
-            }
-            wakePulseInitDone = true
-        }
-
         fun triggerTarget(bounds: Rect, badge: String, color: Int, durationMs: Long) {
             removeCallbacks(hideTarget)
             targetAnim?.cancel()
@@ -519,65 +444,6 @@ object KoraOverlayFx {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-
-            if (wakePulseActive) {
-                val p = wakePulseProg.coerceIn(0f, 1f)
-                val maxR = kotlin.math.hypot(w.toDouble(), h.toDouble()).toFloat() * 1.22f
-                val originX = w
-                val originY = 0f
-
-                // 3 staggered multi-layer Liquid Glass EVEN_ODD wipes matching the Orb's exact smoky-silver glass palette.
-                val layerDelays = floatArrayOf(0f, 0.11f, 0.22f)
-                val layerTopAlphas = floatArrayOf(0.58f, 0.42f, 0.30f)
-                val layerRimWidths = floatArrayOf(5.5f, 3.8f, 2.4f)
-
-                for (i in 0..2) {
-                    val lp = ((p - layerDelays[i]) / (1f - layerDelays[i])).coerceIn(0f, 1f)
-                    if (lp <= 0f) continue
-                    val radius = lp * maxR
-                    val fadeOut = (1f - lp * 0.62f).coerceIn(0f, 1f)
-                    val a = layerTopAlphas[i] * fadeOut
-
-                    scanPath.reset()
-                    scanPath.fillType = android.graphics.Path.FillType.EVEN_ODD
-                    scanPath.addRect(0f, 0f, w, h, android.graphics.Path.Direction.CW)
-                    scanPath.addCircle(originX, originY, radius, android.graphics.Path.Direction.CW)
-
-                    val wSave = canvas.save()
-                    canvas.clipPath(scanPath)
-                    wakePaint.style = Paint.Style.FILL
-                    wakePaint.shader = LinearGradient(
-                        w, 0f, 0f, h,
-                        intArrayOf(
-                            withAlpha(0xFF0A0D14.toInt(), a * 0.85f),
-                            withAlpha(0xFF1C2330.toInt(), a * 0.90f),
-                            withAlpha(0xFF94A3B8.toInt(), a * 0.62f),
-                            withAlpha(0xFFE2ECF8.toInt(), a * 0.72f),
-                        ),
-                        floatArrayOf(0f, 0.32f, 0.68f, 1f),
-                        Shader.TileMode.CLAMP,
-                    )
-                    canvas.drawRect(0f, 0f, w, h, wakePaint)
-                    canvas.restoreToCount(wSave)
-                    scanPath.fillType = android.graphics.Path.FillType.WINDING
-
-                    // Thick frosted glass meniscus + sharp white specular edge along each expanding layer.
-                    if (radius > 2f) {
-                        val edgeEnv = kotlin.math.sin(lp * Math.PI).toFloat().coerceIn(0f, 1f)
-                        wakePaint.style = Paint.Style.STROKE
-                        wakePaint.shader = null
-                        wakePaint.strokeWidth = (22f - i * 5f) * dp * edgeEnv + 2f * dp
-                        wakePaint.color = withAlpha(0xFFC8DAEE.toInt(), (0.48f - i * 0.10f) * edgeEnv)
-                        canvas.drawCircle(originX, originY, radius, wakePaint)
-
-                        wakePaint.strokeWidth = layerRimWidths[i] * dp * edgeEnv + 0.8f * dp
-                        wakePaint.color = withAlpha(Color.WHITE, (0.96f - i * 0.14f) * edgeEnv)
-                        canvas.drawCircle(originX, originY, radius, wakePaint)
-                        wakePaint.style = Paint.Style.FILL
-                    }
-                }
-                wakePaint.shader = null
-            }
 
             if (scanActive) {
                 val elapsedMs = (android.os.SystemClock.uptimeMillis() - scanStartedMs).coerceAtLeast(0L)

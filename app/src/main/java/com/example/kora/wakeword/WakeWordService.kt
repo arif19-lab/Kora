@@ -208,7 +208,6 @@ class WakeWordService : Service() {
         val config = com.example.kora.KoraApp.instance.settings.config.value
         if (config.isReady && android.provider.Settings.canDrawOverlays(this)) {
             com.example.kora.live.VoiceCallSession.start(this, config)
-            com.example.kora.overlay.KoraOverlayFx.showWakePulse()
             com.example.kora.overlay.KoraOrbOverlay.show(this)
             return
         }

@@ -421,6 +421,12 @@ object VoiceCallSession {
     fun sendText(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        // Reset turn guards so Gemini's reply to a typed message is never suppressed.
+        suppressDupAudio = false
+        agentAnsweredTurn = false
+        userEverSpoke = true
+        lastActivityAt = android.os.SystemClock.uptimeMillis()
+        _statusText.value = "Thinking..."
         addTranscript("user", clean)
         KoraLog.transcript("user", clean)
         client?.sendText(clean)
