@@ -15,7 +15,7 @@ object VisualMapFallback {
 
     private const val GRID_W = 108
     private const val GRID_H = 240
-    private const val MAX_BOXES = 18
+    private const val MAX_BOXES = 24
 
     /** Extract interactive button/icon candidates from a screenshot and fuse them with OCR lines. */
     fun extract(
@@ -123,7 +123,13 @@ object VisualMapFallback {
                 val bw = maxX - minX + 1
                 val bh = maxY - minY + 1
                 if (bw in minW..maxW && bh in minH..maxH && hits >= 10) {
-                    candidates.add(RawBox(minX, minY, maxX + 1, maxY + 1, energy / hits))
+                    val area = (bw * bh).toFloat().coerceAtLeast(1f)
+                    val density = hits / area
+                    // Real UI buttons/icons have perimeter edges and cleaner interiors; noisy 3D foliage/textures fill the box.
+                    val uiShapeBonus = if (density in 0.08f..0.62f) 1.35f else 0.70f
+                    val aspect = bw.toFloat() / bh.toFloat()
+                    val aspectBonus = if (aspect in 0.55f..4.5f) 1.15f else 0.75f
+                    candidates.add(RawBox(minX, minY, maxX + 1, maxY + 1, (energy / hits) * uiShapeBonus * aspectBonus))
                 }
             }
         }
@@ -177,11 +183,19 @@ object VisualMapFallback {
                 else -> "center"
             }
             val pos = "$vPos-$hPos"
+            val bwPx = right - left
+            val bhPx = bottom - top
+            val aspect = bwPx.toFloat() / bhPx.coerceAtLeast(1).toFloat()
+            val shapeHint = when {
+                aspect in 0.75f..1.35f && bwPx <= screenW * 0.14f -> "sq_icon"
+                aspect >= 2.1f -> "wide_pill"
+                else -> "box"
+            }
             val label = if (inside.isNotEmpty()) {
                 inside.forEach { usedOcr.add(it.index) }
                 inside.joinToString(" ") { it.label }.take(80)
             } else {
-                "visual_icon ($pos)"
+                "visual_icon [$shapeHint] ($pos)"
             }
             out.add(
                 ScreenElement(

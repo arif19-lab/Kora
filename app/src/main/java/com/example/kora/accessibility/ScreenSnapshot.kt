@@ -193,6 +193,10 @@ data class ScreenSnapshot(
                 appendLine("    - \"${list.first().label.take(26)}\" -> $refs")
             }
         }
+        val unlabeledIcons = elements.count { it.role == "visual_icon" }
+        if (unlabeledIcons > 0) {
+            appendLine("  visual_icons: $unlabeledIcons unlabeled (call screen_visual() or tap_visual(\"...\") to identify)")
+        }
         if (keyboardOpen) {
             appendLine("  keyboard: open (hide via press_key(\"hide_keyboard\"))")
         }
