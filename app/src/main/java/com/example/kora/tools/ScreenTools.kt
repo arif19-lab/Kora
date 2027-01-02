@@ -562,13 +562,34 @@ object ScreenTools {
         if (beforeSnap.signature != observedSignature) {
             return runtime.incident("stale_visual_target", "The screen changed since screen_visual(). Refused to tap stale coordinates.", "Capture the current screen again and reselect the target.")
         }
+        val usePixelDiff = beforeSnap.elements.size <= 3
+        val beforeThumb = if (usePixelDiff) {
+            ScreenshotCapture.captureRawBitmap(service)?.let { b ->
+                try { Decision2Client.thumb(b) } finally { if (!b.isRecycled) b.recycle() }
+            }
+        } else null
         KoraOverlayFx.showTarget(targetRect, label)
         if (!service.tap(px, py)) {
             return runtime.incident("gesture_cancelled", "Tap cancelled at ($rawX, $rawY)", "Retry tap_at or call screen_visual().")
         }
         val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
         var afterSnap = settle.snapshot
-        val changed = settle.changed
+        var changed = settle.changed
+        var verifiedBy = if (changed) "accessibility" else "none"
+        var pixelDiffPct = 0f
+        if (!changed && usePixelDiff && beforeThumb != null) {
+            delay(300L)
+            val afterThumb = ScreenshotCapture.captureRawBitmap(service)?.let { b ->
+                try { Decision2Client.thumb(b) } finally { if (!b.isRecycled) b.recycle() }
+            }
+            if (afterThumb != null) {
+                pixelDiffPct = Decision2Client.diffPercent(beforeThumb, afterThumb)
+                if (pixelDiffPct >= 1.8f) {
+                    changed = true
+                    verifiedBy = "pixel_diff"
+                }
+            }
+        }
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
         while (afterSnap.elements.isEmpty() && retries < 2) {
@@ -595,6 +616,8 @@ object ScreenTools {
             put("x", "%.3f".format(px / sw))
             put("y", "%.3f".format(py / sh))
             put("screen_changed", changed)
+            put("verified_by", verifiedBy)
+            if (pixelDiffPct > 0f) put("pixel_diff_pct", "%.2f".format(pixelDiffPct))
             put("screen_settled", settle.settled)
             put("postcondition_verified", false)
             if (afterSnap.elements.isEmpty()) {

@@ -93,7 +93,31 @@ data class ScreenSnapshot(
             drawer == null &&
             elements.any { it.label.equals("Cancel", ignoreCase = true) || it.label.equals("OK", ignoreCase = true) || it.label.equals("Done", ignoreCase = true) }
 
+        val loadingRegex = Regex("\\b(loading|connecting|downloading|initializing|please wait|checking for updates|updating)\\b", RegexOption.IGNORE_CASE)
+        val pctRegex = Regex("^\\s*\\d{1,3}%\\s*$")
+        val isLoading = elements.size <= 14 && (
+            elements.any { it.role.equals("progressbar", ignoreCase = true) } ||
+                elements.any { loadingRegex.containsMatchIn(it.label) || pctRegex.matches(it.label) }
+            )
+
+        val splashRegex = Regex("\\b(tap to continue|tap to start|touch to start|touch to continue|tap anywhere|press any)\\b", RegexOption.IGNORE_CASE)
+        val splashTarget = if (!isLoading && elements.size <= 14) {
+            elements.firstOrNull { splashRegex.containsMatchIn(it.label) }
+        } else null
+
+        val riskyDismissRegex = Regex("\\b(buy|pay|purchase|delete|remove|uninstall|start|send|order|subscribe|upgrade|install)\\b", RegexOption.IGNORE_CASE)
+        val dismissExact = setOf("confirm", "ok", "close", "skip", "not now", "later", "dismiss", "got it", "no thanks", "x", "×", "continue")
+        val dismissCandidate = if (!isLoading && splashTarget == null && !hasInputs && drawer == null && elements.size <= 18) {
+            elements.firstOrNull { el ->
+                val lbl = el.label.trim().lowercase()
+                lbl in dismissExact && !riskyDismissRegex.containsMatchIn(lbl)
+            }
+        } else null
+
         val tags = buildList {
+            if (isLoading) add("LOADING")
+            if (splashTarget != null) add("SPLASH")
+            if (dismissCandidate != null && !isDialog) add("POPUP_BLOCKER")
             if (drawer != null) add("DRAWER_OPEN")
             if (isDialog) add("DIALOG")
             if (hasPicker) add("PICKER")
@@ -104,6 +128,11 @@ data class ScreenSnapshot(
         }
         val tagSuffix = if (tags.isNotEmpty()) " [${tags.joinToString("+")}]" else ""
         appendLine("MAP: $packageName$tagSuffix (${width}x$height, ${elements.size} items)")
+        if (splashTarget != null) {
+            appendLine("  continue_target: #${splashTarget.index} \"${splashTarget.label.take(36)}\"")
+        } else if (dismissCandidate != null) {
+            appendLine("  dismiss_candidate: #${dismissCandidate.index} \"${dismissCandidate.label.take(26)}\"")
+        }
 
         val imeKeySet = imeKeys.map { it.index }.toSet()
         val header = elements.filter {
