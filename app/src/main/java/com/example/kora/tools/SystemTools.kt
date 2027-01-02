@@ -261,6 +261,19 @@ object SystemTools {
             delay(180L)
             afterSnap = runtime.capture(service)
         }
+        // Cold-launched apps often paint a partial shell (e.g. bottom nav with 3 items) before
+        // inflating the top bar and content list. Wait briefly for the tree to finish populating.
+        var stabilizeChecks = 0
+        while (afterSnap.packageName == targetPkg && afterSnap.elements.size <= 6 && stabilizeChecks < 3 && System.currentTimeMillis() < deadline) {
+            delay(300L)
+            val next = runtime.capture(service)
+            if (next.packageName == targetPkg && (next.elements.size > afterSnap.elements.size || next.signature != afterSnap.signature)) {
+                afterSnap = next
+                stabilizeChecks = 0
+            } else {
+                stabilizeChecks++
+            }
+        }
         val stillLoading = afterSnap.packageName == targetPkg && ToolRuntime.isLoadingScreen(afterSnap)
         // Trigger visual scan only after the new app's UI is actually on screen.
         if (afterSnap.packageName == targetPkg && afterSnap.elements.isNotEmpty() && !stillLoading) {

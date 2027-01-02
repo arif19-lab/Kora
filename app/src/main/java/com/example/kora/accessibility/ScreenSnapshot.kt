@@ -145,7 +145,14 @@ data class ScreenSnapshot(
         if (inputs.isNotEmpty()) {
             appendLine("  inputs: " + inputs.joinToString(", ") { "#${it.index} \"${it.label.take(30)}\"" })
         }
-        val toggles = elements.filter { it.checked != null }.take(8)
+        val toggles = elements.filter {
+            it.checked != null && (
+                it.role.contains("switch", ignoreCase = true) ||
+                    it.role.contains("check", ignoreCase = true) ||
+                    it.role.contains("radio", ignoreCase = true) ||
+                    it.role.contains("toggle", ignoreCase = true)
+                )
+        }.take(8)
         if (toggles.isNotEmpty()) {
             appendLine("  toggles: " + toggles.joinToString(", ") { "#${it.index} \"${it.label.take(26)}\"[${if (it.checked == true) "ON" else "OFF"}]" })
         }

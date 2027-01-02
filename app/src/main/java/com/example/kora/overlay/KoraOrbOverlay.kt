@@ -13,14 +13,17 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
@@ -60,11 +63,44 @@ object KoraOrbOverlay {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wm: WindowManager? = null
+    private var displayManager: DisplayManager? = null
     private var orbView: OrbContainer? = null
     private var orbParams: WindowManager.LayoutParams? = null
     private var observerJob: Job? = null
     private var isHiding = false
     private val restoreTouchRunnable = Runnable { setPassThroughInternal(false) }
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            mainHandler.post {
+                val v = orbView ?: return@post
+                val rot = displayRotation(v.context)
+                v.setDisplayRotation(rot)
+                setWindowBoundsForIsland(v.isTightWindow())
+            }
+        }
+    }
+
+    private fun displayRotation(context: Context): Int {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        return dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+    }
+
+    private fun gravityForRotation(rot: Int): Int = when (rot) {
+        Surface.ROTATION_90 -> Gravity.LEFT or Gravity.CENTER_VERTICAL
+        Surface.ROTATION_270 -> Gravity.RIGHT or Gravity.CENTER_VERTICAL
+        Surface.ROTATION_180 -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        else -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+    }
+
+    private fun contentRotationFor(rot: Int): Float = when (rot) {
+        Surface.ROTATION_90 -> -90f
+        Surface.ROTATION_270 -> 90f
+        Surface.ROTATION_180 -> 180f
+        else -> 0f
+    }
 
     fun isShowing(): Boolean = orbView != null && !isHiding
 
@@ -82,10 +118,13 @@ object KoraOrbOverlay {
             val useA11yOverlay = a11y != null
             val manager = (a11y ?: app).getSystemService(WindowManager::class.java) ?: return@post
             val dp = app.resources.displayMetrics.density
-            val isLandscape = app.resources.displayMetrics.widthPixels > app.resources.displayMetrics.heightPixels
-            val sizePx = ((if (isLandscape) 108f else 188f) * dp).toInt()
+            val rot = displayRotation(app)
+            val isRotated = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
+            val sizePx = ((if (isRotated) 148f else 188f) * dp).toInt()
+            val initialGravity = gravityForRotation(rot)
             val view = OrbContainer(
                 context = app,
+                initialRotation = rot,
                 onTap = { openCallMode(app) },
                 onLongPress = {
                     VoiceCallSession.stop(app)
@@ -110,7 +149,8 @@ object KoraOrbOverlay {
                     WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                gravity = initialGravity
+                x = 0
                 y = 0
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -121,6 +161,9 @@ object KoraOrbOverlay {
             wm = manager
             orbView = view
             orbParams = params
+            displayManager = app.getSystemService(DisplayManager::class.java)?.also {
+                runCatching { it.registerDisplayListener(displayListener, mainHandler) }
+            }
             view.startAnim()
             observeSession()
         }
@@ -153,14 +196,25 @@ object KoraOrbOverlay {
         val p = orbParams ?: return
         val dp = v.resources.displayMetrics.density
         // Exact original pill center is y=24dp (top=8dp, bottom=40dp, width=108dp).
-        val isLandscape = v.resources.displayMetrics.widthPixels > v.resources.displayMetrics.heightPixels
-        val orbSizeDp = if (isLandscape) 112f else 188f
-        val targetW = if (tightIsland) (116f * dp).toInt() else (orbSizeDp * dp).toInt()
-        val targetH = if (tightIsland) (40f * dp).toInt() else (orbSizeDp * dp).toInt()
-        val targetY = if (tightIsland) (4f * dp).toInt() else 0
-        if (p.gravity != (Gravity.TOP or Gravity.CENTER_HORIZONTAL) || p.x != 0 || p.width != targetW || p.height != targetH || p.y != targetY) {
-            p.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            p.x = 0
+        val rot = displayRotation(v.context)
+        val desiredGravity = gravityForRotation(rot)
+        val isRotated = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
+        val orbSizeDp = if (isRotated) 148f else 188f
+        val targetW = if (tightIsland) {
+            if (isRotated) (40f * dp).toInt() else (116f * dp).toInt()
+        } else {
+            (orbSizeDp * dp).toInt()
+        }
+        val targetH = if (tightIsland) {
+            if (isRotated) (116f * dp).toInt() else (40f * dp).toInt()
+        } else {
+            (orbSizeDp * dp).toInt()
+        }
+        val targetX = if (tightIsland && isRotated) (4f * dp).toInt() else 0
+        val targetY = if (tightIsland && !isRotated) (4f * dp).toInt() else 0
+        if (p.gravity != desiredGravity || p.x != targetX || p.width != targetW || p.height != targetH || p.y != targetY) {
+            p.gravity = desiredGravity
+            p.x = targetX
             p.width = targetW
             p.height = targetH
             p.y = targetY
@@ -247,6 +301,8 @@ object KoraOrbOverlay {
 
     private fun removeOrbNow() {
         isHiding = false
+        displayManager?.let { dm -> runCatching { dm.unregisterDisplayListener(displayListener) } }
+        displayManager = null
         val v = orbView
         if (v != null && wm != null) {
             v.stopAnim()
@@ -286,10 +342,12 @@ object KoraOrbOverlay {
 
     private class OrbContainer(
         context: Context,
+        initialRotation: Int,
         @Suppress("unused") private val onTap: () -> Unit,
         private val onLongPress: () -> Unit,
         private val onBoundsModeChanged: (Boolean) -> Unit,
     ) : FrameLayout(context) {
+        private var displayRot: Int = initialRotation
         private val dp = context.resources.displayMetrics.density
         private val orbPx = (118f * dp).toInt()
         private val glParams = OrbGlParams().apply {
@@ -353,24 +411,36 @@ object KoraOrbOverlay {
         init {
             clipChildren = false
             clipToPadding = false
-            val isLandscape = context.resources.displayMetrics.widthPixels > context.resources.displayMetrics.heightPixels
-            val actualOrbPx = if (isLandscape) (84f * dp).toInt() else orbPx
+            val isRotated = displayRot == Surface.ROTATION_90 || displayRot == Surface.ROTATION_270
+            val actualOrbPx = if (isRotated) (108f * dp).toInt() else orbPx
             addView(
                 orbTextureView,
-                LayoutParams(
-                    actualOrbPx,
-                    actualOrbPx,
-                    if (isLandscape) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else Gravity.CENTER,
-                ).apply {
-                    if (isLandscape) topMargin = (6f * dp).toInt()
-                },
+                LayoutParams(actualOrbPx, actualOrbPx, Gravity.CENTER),
             )
+            orbTextureView.rotation = contentRotationFor(displayRot)
             addView(
                 islandView,
                 LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
             )
             islandView.alpha = 0f
         }
+
+        fun setDisplayRotation(rot: Int) {
+            if (displayRot == rot) return
+            displayRot = rot
+            orbTextureView.rotation = contentRotationFor(rot)
+            val isRotated = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
+            val actualOrbPx = if (isRotated) (108f * dp).toInt() else orbPx
+            val lp = orbTextureView.layoutParams as? LayoutParams
+            if (lp != null && (lp.width != actualOrbPx || lp.height != actualOrbPx)) {
+                lp.width = actualOrbPx
+                lp.height = actualOrbPx
+                lp.gravity = Gravity.CENTER
+                orbTextureView.layoutParams = lp
+            }
+        }
+
+        fun isTightWindow(): Boolean = tightWindowActive
 
         fun setMode(newMode: OrbMode) {
             mode = newMode
@@ -503,16 +573,29 @@ object KoraOrbOverlay {
             val idleSwayX = (sin(t * 1.15) * 0.72 + sin(t * 2.35 + 0.5) * 0.28).toFloat() * (3.0f * dp) * orbAlive
             val idleFloatY = (sin(t * 1.65 + 0.8) * 0.75 + cos(t * 3.10) * 0.25).toFloat() * (3.2f * dp) * orbAlive
 
-            // Drop from the top notch down to the resting center of the 188dp window.
-            val orbOffsetY = (-78f * dp) * (1f - dropProg) + (6f * dp) * dClamped
-            val pillTargetOffsetY = (-54f * dp)
+            // Drop inward from the physical top camera edge for every display rotation.
+            val orbOffsetX = when (displayRot) {
+                Surface.ROTATION_90 -> (-68f * dp) * (1f - dropProg) + (12f * dp) * dClamped
+                Surface.ROTATION_270 -> (68f * dp) * (1f - dropProg) - (12f * dp) * dClamped
+                else -> 0f
+            }
+            val orbOffsetY = when (displayRot) {
+                Surface.ROTATION_180 -> (78f * dp) * (1f - dropProg) - (6f * dp) * dClamped
+                Surface.ROTATION_90, Surface.ROTATION_270 -> 0f
+                else -> (-78f * dp) * (1f - dropProg) + (6f * dp) * dClamped
+            }
+            val pillTargetOffsetY = when (displayRot) {
+                Surface.ROTATION_180 -> 54f * dp
+                Surface.ROTATION_90, Surface.ROTATION_270 -> 0f
+                else -> -54f * dp
+            }
 
             // Smooth cross-scale + crossfade between the exact 3D GLSL orb and Dynamic Island pill.
             val orbAlpha = (1f - ((iP - 0.12f) / 0.58f)).coerceIn(0f, 1f)
             orbTextureView.alpha = orbAlpha
             orbTextureView.scaleX = (springScale * (1f - 0.36f * iP)).coerceAtLeast(0.05f)
             orbTextureView.scaleY = (springScale * (1f - 0.72f * iP)).coerceAtLeast(0.05f)
-            orbTextureView.translationX = dragOffsetX + idleSwayX
+            orbTextureView.translationX = orbOffsetX * (1f - iP) + dragOffsetX + idleSwayX
             orbTextureView.translationY = orbOffsetY + (pillTargetOffsetY - orbOffsetY) * iP + dragOffsetY + idleFloatY
             orbTextureView.visibility = if (orbAlpha > 0.01f) View.VISIBLE else View.INVISIBLE
 
@@ -533,6 +616,7 @@ object KoraOrbOverlay {
                     dragOffsetX = dragOffsetX,
                     dragOffsetY = dragOffsetY,
                     tightWindow = tightWindowActive,
+                    displayRot = displayRot,
                 )
             } else if (tightWindowActive) {
                 tightWindowActive = false
@@ -670,6 +754,7 @@ object KoraOrbOverlay {
         private var dragOffsetX = 0f
         private var dragOffsetY = 0f
         private var tightWindow = false
+        private var displayRot = Surface.ROTATION_0
 
         private val pillPath = Path()
         private val ribbonPath = Path()
@@ -691,6 +776,7 @@ object KoraOrbOverlay {
             dragOffsetX: Float,
             dragOffsetY: Float,
             tightWindow: Boolean,
+            displayRot: Int = Surface.ROTATION_0,
         ) {
             this.timeSec = timeSec
             this.smoothEnergy = smoothEnergy
@@ -699,16 +785,26 @@ object KoraOrbOverlay {
             this.dragOffsetX = dragOffsetX
             this.dragOffsetY = dragOffsetY
             this.tightWindow = tightWindow
+            this.displayRot = displayRot
             invalidate()
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val cx = width / 2f + dragOffsetX
+            val isRotated = displayRot == Surface.ROTATION_90 || displayRot == Surface.ROTATION_270
             val halfW = (54f + smoothEnergy * 3f) * dp * (0.72f + 0.28f * islandProg)
             val halfH = (16f + smoothEnergy * 0.75f) * dp * (0.85f + 0.15f * islandProg)
-            val cy = if (tightWindow) {
+            val cx = if (tightWindow || !isRotated) {
+                width / 2f + dragOffsetX
+            } else if (displayRot == Surface.ROTATION_90) {
+                (-halfH * 0.8f) + (24f * dp + halfH * 0.8f) * dropProg + dragOffsetX
+            } else {
+                width + (halfH * 0.8f) - (24f * dp + halfH * 0.8f) * dropProg + dragOffsetX
+            }
+            val cy = if (tightWindow || isRotated) {
                 height / 2f + dragOffsetY
+            } else if (displayRot == Surface.ROTATION_180) {
+                height + (halfH * 0.8f) - (24f * dp + halfH * 0.8f) * dropProg + dragOffsetY
             } else {
                 (-halfH * 0.8f) + (24f * dp + halfH * 0.8f) * dropProg + dragOffsetY
             }
@@ -718,11 +814,19 @@ object KoraOrbOverlay {
             pillPath.addRoundRect(pillRect, halfH, halfH, Path.Direction.CW)
 
             val saveCount = canvas.save()
+            val rotDeg = contentRotationFor(displayRot)
+            if (rotDeg != 0f) {
+                canvas.rotate(rotDeg, cx, cy)
+            }
             canvas.clipPath(pillPath)
             canvas.drawRect(cx - halfW - 2f, cy - halfH - 2f, cx + halfW + 2f, cy + halfH + 2f, bodyPaint)
             drawSilkWave(canvas, cx, cy, halfW, halfH, timeSec.toDouble())
             canvas.restoreToCount(saveCount)
 
+            val rimSave = canvas.save()
+            if (rotDeg != 0f) {
+                canvas.rotate(rotDeg, cx, cy)
+            }
             rimPaint.shader = LinearGradient(
                 cx, cy - halfH, cx, cy + halfH,
                 intArrayOf(0x28FFFFFF, 0x16DCEBFF, 0x36FFFFFF),
@@ -730,6 +834,7 @@ object KoraOrbOverlay {
                 Shader.TileMode.CLAMP,
             )
             canvas.drawPath(pillPath, rimPaint)
+            canvas.restoreToCount(rimSave)
         }
 
         private fun drawSilkWave(canvas: Canvas, cx: Float, cy: Float, halfW: Float, halfH: Float, t: Double) {

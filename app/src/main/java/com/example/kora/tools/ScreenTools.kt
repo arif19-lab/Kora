@@ -224,7 +224,12 @@ object ScreenTools {
 
     suspend fun captureVisual(service: KoraAccessibilityService, runtime: ToolRuntime): Pair<JsonObject, String?> {
         KoraOverlayFx.showScan()
-        val snap = runtime.capture(service)
+        val rawSnap = runtime.capture(service)
+        val (snap, source) = if (rawSnap.elements.size <= 3) {
+            observe(service, runtime)
+        } else {
+            rawSnap to "accessibility"
+        }
         val b64 = ScreenshotCapture.captureAnnotatedJpeg(service, snap.elements)
         val result = if (b64 != null) {
             runtime.recordVisualObservation(snap.signature)
@@ -238,16 +243,20 @@ object ScreenTools {
                 put("package", snap.packageName)
                 put("width", snap.width)
                 put("height", snap.height)
+                put("source", source)
                 put("count", snap.elements.size)
                 put("screen_signature", snap.signature)
                 put(
                     "note",
                     if (snap.elements.isEmpty()) {
-                        "Accessibility returned 0 items for this dialog/overlay. Use tap_visual(target=\"...\") for pixel-accurate vision grounding instead of guessing tap_at coordinates."
+                        "Accessibility and OCR returned 0 items for this dialog/overlay. Use tap_visual(target=\"...\") for pixel-accurate vision grounding instead of guessing tap_at coordinates."
+                    } else if (source.startsWith("visual_geometry")) {
+                        "Annotated Set-of-Mark screenshot with visual_geometry+ocr fallback sent to vision stream."
                     } else {
                         "Annotated Set-of-Mark screenshot sent to vision stream."
                     },
                 )
+                put("screen_map", snap.formatMap())
                 put("screen", snap.formatCompact())
             }
         } else {
@@ -391,6 +400,17 @@ object ScreenTools {
             return runtime.incident("element_not_found", "Could not find '$target'", hint)
         }
         KoraOverlayFx.showTarget(el.bounds, el.label)
+        val beforeThumb = try {
+            ScreenshotCapture.captureRawBitmap(service)?.let { bmp ->
+                try {
+                    Decision2Client.thumb(bmp)
+                } finally {
+                    bmp.recycle()
+                }
+            } ?: IntArray(0)
+        } catch (_: Exception) {
+            IntArray(0)
+        }
         val tapped = service.clickElement(
             el = el,
             hold = args.boolArg("hold"),
@@ -402,13 +422,35 @@ object ScreenTools {
         }
         val settle = runtime.awaitScreenSettled(service, beforeSnap.signature)
         var afterSnap = settle.snapshot
-        val changed = settle.changed
-        // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
-        var retries = 0
-        while (afterSnap.elements.isEmpty() && retries < 2) {
-            delay(320L)
-            afterSnap = runtime.capture(service)
-            retries++
+        var changed = settle.changed
+        var source = "accessibility"
+        var visualDiffPct = 0f
+        // If a11y reported no change, check pixel diff to catch dialogs/overlays that render outside rootInActiveWindow.
+        if (!changed && beforeThumb.isNotEmpty()) {
+            delay(260L)
+            val afterBmp = ScreenshotCapture.captureRawBitmap(service)
+            if (afterBmp != null) {
+                try {
+                    visualDiffPct = Decision2Client.diffPercent(beforeThumb, Decision2Client.thumb(afterBmp))
+                } finally {
+                    afterBmp.recycle()
+                }
+            }
+            if (visualDiffPct >= 1.2f) {
+                changed = true
+                // Re-read via observe() so the dialog/overlay gets OCR + visual_geometry elements immediately.
+                val (observed, obsSource) = observe(service, runtime)
+                if (observed.elements.isNotEmpty() || obsSource != "accessibility") {
+                    afterSnap = observed
+                    source = obsSource
+                }
+            }
+        }
+        // If a modal/popup is mid-animation (0 items), wait briefly and fall back to visual+OCR map.
+        if (afterSnap.elements.isEmpty()) {
+            val (observed, obsSource) = observe(service, runtime)
+            afterSnap = observed
+            source = obsSource
         }
         runtime.recordSuccess()
         return buildJsonObject {
@@ -418,7 +460,11 @@ object ScreenTools {
             put("screen_changed", changed)
             put("screen_settled", settle.settled)
             put("postcondition_verified", false)
-            if (changed && afterSnap.elements.isEmpty()) {
+            put("source", source)
+            if (visualDiffPct > 0f) put("visual_diff_pct", "%.2f".format(visualDiffPct))
+            if (changed && !settle.changed && source.startsWith("visual_geometry")) {
+                put("note", "Tap opened a visual dialog/overlay outside the accessibility tree (visual_diff=${"%.2f".format(visualDiffPct)}%). Do NOT repeat the previous press() — inspect screen_map/screen or use tap_visual() for options inside this dialog.")
+            } else if (changed && afterSnap.elements.isEmpty()) {
                 put("note", "Tap succeeded and opened an overlay/dialog with 0 accessibility items. Do NOT repeat press() — use tap_visual() to interact inside this open dialog.")
             } else {
                 runtime.loopWarning()?.let { put("loop_warning", it) }
@@ -964,10 +1010,16 @@ object ScreenTools {
         if (dir !in setOf("up", "down", "left", "right", "top", "bottom")) {
             return runtime.incident("invalid_args", "Invalid direction '$dir'", "Use up, down, left, right, top, or bottom.")
         }
-        val rawTarget = args.strArg("target")
-        val requestedTarget = if (rawTarget.isNotBlank()) runtime.resolveTarget(beforeSnap, rawTarget, args.strArg("expected_label")).element
-            ?: return runtime.incident("stale_target", "Scroll target '$rawTarget' is not uniquely visible", "Re-read screen_look and pass a fresh target and expected_label.")
-        else null
+        val rawTarget = args.strArg("target").trim()
+        val normalizedScrollTarget = rawTarget.takeIf { it.toIntOrNull() != null }?.let { "#$it" } ?: rawTarget
+        val explicitScrollIdx = normalizedScrollTarget.takeIf { it.startsWith("#") }?.removePrefix("#")?.toIntOrNull()
+        val requestedTarget = if (normalizedScrollTarget.isNotBlank()) {
+            // Bare/explicit numeric targets on scroll() always refer to a container #index; ignore search-goal expected_label mismatches.
+            val directScrollable = explicitScrollIdx?.let { idx -> beforeSnap.elements.firstOrNull { it.index == idx && it.scrollable } }
+            directScrollable
+                ?: runtime.resolveTarget(beforeSnap, normalizedScrollTarget, args.strArg("expected_label")).element
+                ?: return runtime.incident("stale_target", "Scroll target '$rawTarget' is not uniquely visible", "Re-read screen_look and pass a fresh target and expected_label.")
+        } else null
         if (requestedTarget != null && !requestedTarget.scrollable) {
             return runtime.incident("invalid_target", "Scroll target '${requestedTarget.label}' is not scrollable", "Choose a visible scrollable container or picker wheel.")
         }
@@ -1115,6 +1167,27 @@ object ScreenTools {
             "right" -> listOf(area.left + area.width() * 0.20f, cy, area.left + area.width() * 0.80f, cy)
             else -> return runtime.incident("invalid_args", "Invalid direction '$dir'", "Use up, down, left, right, top, or bottom.")
         }
+        val isAtEdgeFor: (com.example.kora.accessibility.ScreenElement?) -> Boolean = { el ->
+            el != null && (el.canScrollForward || el.canScrollBackward) && when (dir) {
+                "down", "right" -> !el.canScrollForward
+                "up", "left" -> !el.canScrollBackward
+                else -> false
+            }
+        }
+        if (dir in setOf("down", "up", "left", "right") && isAtEdgeFor(scrollTarget)) {
+            runtime.recordSuccess()
+            return buildJsonObject {
+                put("ok", true)
+                put("direction", dir)
+                put("steps_requested", maxSteps)
+                put("steps_completed", 0)
+                put("reached_edge", true)
+                put("edge_source", "accessibility_action")
+                put("screen_changed", false)
+                put("screen_map", beforeSnap.formatMap())
+                put("screen", beforeSnap.formatCompact())
+            }
+        }
         // Prefer the visible scroll container under the viewport center; a screen may expose
         // several nested scrollables (e.g. wheels plus a settings list).
         var settle: ScreenSettleResult? = null
@@ -1122,6 +1195,7 @@ object ScreenTools {
         var changed = false
         var completedSteps = 0
         var targetReached = false
+        var reachedEdge = false
         var unchangedWheelSteps = 0
         for (step in 0 until maxSteps) {
             val stepStart = afterSnap.signature
@@ -1152,12 +1226,21 @@ object ScreenTools {
                         settle = runtime.awaitScreenSettled(service, stepStart)
                         afterSnap = settle.snapshot
                     } else {
-                        delay(180L)
+                        delay(260L)
                         afterSnap = runtime.capture(service)
                         settle = null
                     }
                 }
                 val afterSemanticChanged = if (prevWheelValue.isNotBlank()) wheelLabelNow(afterSnap) != prevWheelValue else afterSnap.signature != stepStart
+                val semanticNodeNow = afterSnap.elements.firstOrNull { it.scrollable && it.bounds == area }
+                if (isAtEdgeFor(semanticNodeNow)) {
+                    reachedEdge = true
+                    if (afterSemanticChanged) {
+                        changed = true
+                        completedSteps++
+                    }
+                    break
+                }
                 if (!semanticOk || !afterSemanticChanged) {
                     val swipeMs = if (isCompactWheel) 340L else if (maxSteps == 1) 320L else 240L
                     KoraOverlayFx.showSwipe(x1, y1, x2, y2, swipeMs)
@@ -1183,6 +1266,10 @@ object ScreenTools {
                 unchangedWheelSteps = 0
                 changed = true
                 completedSteps++
+            }
+            if (isAtEdgeFor(afterSnap.elements.firstOrNull { it.scrollable && it.bounds == area })) {
+                reachedEdge = true
+                break
             }
             if (untilValue.isNotBlank() && scrollTarget != null && matchesScrollUntil(newWheelValue, untilValue, runtime)) {
                 // Re-read after wheel momentum settles so we never claim a mid-fling value.
@@ -1212,6 +1299,10 @@ object ScreenTools {
             put("direction", dir)
             put("steps_requested", maxSteps)
             put("steps_completed", completedSteps)
+            if (reachedEdge) {
+                put("reached_edge", true)
+                put("edge_source", "accessibility_action")
+            }
             put("screen_changed", changed)
             runtime.loopWarning()?.let { put("loop_warning", it) }
             afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
@@ -1247,8 +1338,9 @@ object ScreenTools {
         if (x1n !in 0f..1f || y1n !in 0f..1f || x2n !in 0f..1f || y2n !in 0f..1f) {
             return runtime.incident("invalid_args", "Swipe coordinates out of range", "Use normalized 0..1 values for all four coordinates.")
         }
-        val rawTarget = args.strArg("target")
-        val target = if (rawTarget.isNotBlank()) runtime.resolveTarget(beforeSnap, rawTarget, args.strArg("expected_label")).element
+        val rawTarget = args.strArg("target").trim()
+        val normalizedSwipeTarget = rawTarget.takeIf { it.toIntOrNull() != null }?.let { "#$it" } ?: rawTarget
+        val target = if (normalizedSwipeTarget.isNotBlank()) runtime.resolveTarget(beforeSnap, normalizedSwipeTarget, args.strArg("expected_label")).element
             ?: return runtime.incident("stale_target", "Swipe target '$rawTarget' is not uniquely visible", "Re-read screen_look and pass a fresh target and expected_label.")
         else null
         if (target != null && !target.scrollable) return runtime.incident("invalid_target", "Swipe target '${target.label}' is not scrollable", "Choose a visible scrollable container or picker wheel.")
