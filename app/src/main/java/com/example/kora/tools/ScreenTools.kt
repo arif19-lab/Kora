@@ -261,9 +261,63 @@ object ScreenTools {
         val target = runtime.normalizeDigits(rawTarget)
         if (target.isEmpty()) return runtime.incident("invalid_args", "Missing number/label", "Pass #index or label.")
 
+        val cachedSnap = runtime.lastSnapshot
         val beforeSnap = runtime.capture(service)
         val resolution = runtime.resolveTarget(beforeSnap, target, expected)
         var el = resolution.element
+
+        // Support tapping visual_btn / visual_icon / ocr_text elements from the latest VisualMapFallback observation
+        // on games / Canvas / Flutter screens where the native Accessibility tree exposes <= 3 nodes.
+        if (el == null && beforeSnap.elements.size <= 3 && cachedSnap != null && cachedSnap.packageName == beforeSnap.packageName) {
+            val visualPool = cachedSnap.elements.filter {
+                it.role == "visual_btn" || it.role == "visual_icon" || it.role == "ocr_text"
+            }
+            if (visualPool.isNotEmpty()) {
+                val idxNum = target.removePrefix("#").toIntOrNull()
+                val vEl = when {
+                    idxNum != null -> visualPool.firstOrNull {
+                        it.index == idxNum &&
+                            (expected.isBlank() || it.label.contains(expected, ignoreCase = true) || expected.contains(it.label, ignoreCase = true))
+                    }
+                    else -> visualPool.firstOrNull { it.label.equals(target, ignoreCase = true) }
+                        ?: visualPool.firstOrNull { it.label.contains(target, ignoreCase = true) }
+                        ?: if (expected.isNotBlank()) visualPool.firstOrNull { it.label.contains(expected, ignoreCase = true) } else null
+                }
+                if (vEl != null) {
+                    val vx = vEl.bounds.exactCenterX()
+                    val vy = vEl.bounds.exactCenterY()
+                    val hold = args.boolArg("hold")
+                    val dbl = args.boolArg("double_tap")
+                    KoraOverlayFx.showTarget(vEl.bounds, vEl.label)
+                    val tappedOk = when {
+                        dbl -> {
+                            val a = service.tap(vx, vy)
+                            delay(90L)
+                            a && service.tap(vx, vy)
+                        }
+                        hold -> service.swipe(vx, vy, vx, vy, 650L)
+                        else -> service.tap(vx, vy)
+                    }
+                    delay(420L)
+                    val (afterSnap, source) = observe(service, runtime)
+                    runtime.recordSuccess()
+                    return buildJsonObject {
+                        put("ok", tappedOk)
+                        put("tapped", vEl.label)
+                        put("index", vEl.index)
+                        put("method", "visual_geometry")
+                        put("source", source)
+                        put("x", vx.toInt())
+                        put("y", vy.toInt())
+                        put("screen_changed", afterSnap.signature != cachedSnap.signature)
+                        put("app", afterSnap.packageName)
+                        afterSnap.formatDelta(cachedSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+                        put("screen_map", afterSnap.formatMap())
+                        put("screen", afterSnap.formatCompact())
+                    }
+                }
+            }
+        }
 
         // Fast Back Alias: if target is "back", check for clickable "Navigate up" / "Back" node, otherwise execute GLOBAL_ACTION_BACK instantly
         if (target.lowercase() == "back" || expected.lowercase() == "back") {
@@ -955,11 +1009,17 @@ object ScreenTools {
                     .joinToString("|") { it.label.trim() }
             var prevSig = startSig
             var prevContent = contentKey(beforeSnap)
+            val useVisualMotion = beforeSnap.elements.size <= 3
+            var prevThumb: IntArray? = if (useVisualMotion) {
+                ScreenshotCapture.captureRawBitmap(service)?.let { b ->
+                    try { Decision2Client.thumb(b) } finally { if (!b.isRecycled) b.recycle() }
+                }
+            } else null
             var count = 0
             var reachedEdge = false
             var edgeSource = "content_unchanged"
             var sameCount = 0
-            // Stop immediately when Android reports no further scroll action in that direction; fall back to label comparison for custom views.
+            // Stop immediately when Android reports no further scroll action in that direction; fall back to visual motion or label comparison for custom views.
             for (step in 1..14) {
                 val localY1 = if (dir == "bottom") area.bottom - area.height() * 0.16f else area.top + area.height() * 0.20f
                 val localY2 = if (dir == "bottom") area.top + area.height() * 0.14f else area.bottom - area.height() * 0.16f
@@ -967,6 +1027,24 @@ object ScreenTools {
                 if (!ok) break
                 count++
                 delay(280L)
+                if (useVisualMotion && prevThumb != null) {
+                    val curThumb = ScreenshotCapture.captureRawBitmap(service)?.let { b ->
+                        try { Decision2Client.thumb(b) } finally { if (!b.isRecycled) b.recycle() }
+                    }
+                    if (curThumb != null) {
+                        val motion = com.example.kora.accessibility.VisualMapFallback.motionScrollEdge(prevThumb, curThumb)
+                        prevThumb = curThumb
+                        if (motion == com.example.kora.accessibility.VisualMapFallback.ScrollMotion.EDGE_REACHED) {
+                            reachedEdge = true
+                            edgeSource = "visual_motion"
+                            break
+                        }
+                        if (motion == com.example.kora.accessibility.VisualMapFallback.ScrollMotion.MOVED) {
+                            sameCount = 0
+                            continue
+                        }
+                    }
+                }
                 val now = runtime.capture(service)
                 if (atRequestedEdge(scrollNode(now))) {
                     reachedEdge = true
