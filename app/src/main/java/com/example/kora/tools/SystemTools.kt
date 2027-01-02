@@ -281,6 +281,12 @@ object SystemTools {
         }
         val opened = afterSnap.packageName == targetPkg && !stillLoading && afterSnap.elements.isNotEmpty()
         val changed = afterSnap.signature != beforeSnap.signature || opened
+        val appIntents = if (opened) {
+            com.example.kora.accessibility.AppStructureProbe.probeExportedIntentsFast(service, targetPkg)
+        } else emptyList()
+        val apkMap = if (opened) {
+            com.example.kora.accessibility.ApkCapabilityScanner.scanCached(service, targetPkg, timeoutMs = 2500L)
+        } else null
         if (opened) runtime.recordSuccess()
         return buildJsonObject {
             put("ok", opened)
@@ -292,6 +298,12 @@ object SystemTools {
             if (stillLoading) {
                 put("loading", true)
                 put("note", "App is still loading. Wait briefly and call screen_look() before tapping.")
+            }
+            if (appIntents.isNotEmpty()) {
+                put("app_intents", appIntents.joinToString(", "))
+            }
+            if (apkMap != null && !apkMap.isEmpty()) {
+                put("apk_map", apkMap.compactSummary(maxItems = 24))
             }
             put("app", afterSnap.packageName)
             put("screen_map", afterSnap.formatMap())
