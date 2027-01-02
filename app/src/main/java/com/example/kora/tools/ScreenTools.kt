@@ -195,6 +195,7 @@ object ScreenTools {
                 if (visual.isNotEmpty()) {
                     snap = snap.copy(elements = snap.elements + visual)
                     runtime.storeLiveSnapshot(snap)
+                    runtime.recordVisualMapSnapshot(snap)
                     source = if (ocr.isNotEmpty()) "visual_geometry+ocr" else "visual_geometry"
                     return snap to source
                 }
@@ -261,8 +262,8 @@ object ScreenTools {
         val target = runtime.normalizeDigits(rawTarget)
         if (target.isEmpty()) return runtime.incident("invalid_args", "Missing number/label", "Pass #index or label.")
 
-        val cachedSnap = runtime.lastSnapshot
         val beforeSnap = runtime.capture(service)
+        val cachedSnap = runtime.recentVisualMapSnapshot(beforeSnap.packageName) ?: runtime.lastSnapshot
         val resolution = runtime.resolveTarget(beforeSnap, target, expected)
         var el = resolution.element
 

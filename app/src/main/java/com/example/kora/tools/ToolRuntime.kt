@@ -36,6 +36,18 @@ class ToolRuntime {
     @Volatile
     private var visualObservation: Pair<String, Long>? = null
     @Volatile
+    private var lastVisualMapSnapshot: Pair<ScreenSnapshot, Long>? = null
+
+    fun recordVisualMapSnapshot(snap: ScreenSnapshot, nowMs: Long = SystemClock.uptimeMillis()) {
+        lastVisualMapSnapshot = snap to nowMs
+    }
+
+    fun recentVisualMapSnapshot(packageName: String, nowMs: Long = SystemClock.uptimeMillis(), maxAgeMs: Long = 30_000L): ScreenSnapshot? {
+        val entry = lastVisualMapSnapshot ?: return null
+        if (nowMs < entry.second || nowMs - entry.second > maxAgeMs) return null
+        return entry.first.takeIf { packageName == "unknown" || it.packageName == packageName }
+    }
+    @Volatile
     private var lastSubmitAtMs = 0L
     @Volatile
     private var lastSubmitPkg = ""
