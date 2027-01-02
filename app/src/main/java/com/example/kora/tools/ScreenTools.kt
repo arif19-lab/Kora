@@ -158,6 +158,7 @@ object ScreenTools {
                 }
                 put("scroll_hint", hint)
             }
+            put("screen_map", snap.formatMap())
             put("screen", snap.formatCompact())
         }
     }
@@ -344,6 +345,8 @@ object ScreenTools {
                 runtime.loopWarning()?.let { put("loop_warning", it) }
             }
             put("app", afterSnap.packageName)
+            afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }
@@ -452,6 +455,8 @@ object ScreenTools {
             put("local_diff_pct", "%.2f".format(localDiff))
             put("screen_changed", anyChanged)
             put("app", afterSnap.packageName)
+            afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }
@@ -520,6 +525,8 @@ object ScreenTools {
                 runtime.loopWarning()?.let { put("loop_warning", it) }
             }
             put("app", afterSnap.packageName)
+            afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }
@@ -640,6 +647,8 @@ object ScreenTools {
                 put("requested_count", targets.size)
             put("screen_changed", changed)
             put("app", afterSnap.packageName)
+            afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }
@@ -965,6 +974,8 @@ object ScreenTools {
                 put("reached_edge", reachedEdge)
                 put("edge_source", edgeSource)
                 put("screen_changed", realChanged)
+                finalSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+                put("screen_map", finalSnap.formatMap())
                 put("screen", finalSnap.formatCompact())
             }
         }
@@ -1077,6 +1088,8 @@ object ScreenTools {
             put("steps_completed", completedSteps)
             put("screen_changed", changed)
             runtime.loopWarning()?.let { put("loop_warning", it) }
+            afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }
@@ -1156,6 +1169,8 @@ object ScreenTools {
             put("method", if (usedSeekBar) "seekbar_set_progress" else "swipe")
             put("screen_changed", changed)
             runtime.loopWarning()?.let { put("loop_warning", it) }
+            afterSnap.formatDelta(beforeSnap).takeIf { it.isNotEmpty() }?.let { put("delta", it) }
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }

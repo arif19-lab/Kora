@@ -107,6 +107,7 @@ object SystemTools {
             put("uri", uri)
             put("screen_changed", changed)
             put("app", afterSnap.packageName)
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
             if (!changed) {
                 put("postcondition_verified", false)
@@ -181,6 +182,7 @@ object SystemTools {
             put("action", action)
             put("screen_changed", changed)
             put("app", afterSnap.packageName)
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }
@@ -279,6 +281,7 @@ object SystemTools {
                 put("note", "App is still loading. Wait briefly and call screen_look() before tapping.")
             }
             put("app", afterSnap.packageName)
+            put("screen_map", afterSnap.formatMap())
             put("screen", afterSnap.formatCompact())
         }
     }

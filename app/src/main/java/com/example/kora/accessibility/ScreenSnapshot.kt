@@ -70,6 +70,150 @@ data class ScreenSnapshot(
             appendLine()
         }
     }.trimEnd()
+
+    /** Compact spatial/functional diagram of the live screen so an agent immediately sees panels, inputs, toggles, pickers, duplicates, and scroll regions. */
+    fun formatMap(): String = buildString {
+        val allScrolls = elements.filter { it.scrollable }
+        val knownScrolls = allScrolls.filter { it.canScrollForward || it.canScrollBackward }
+        val scrolls = (if (knownScrolls.isNotEmpty()) knownScrolls else allScrolls)
+
+        val drawer = scrolls.firstOrNull { it.bounds.width() < width * 0.90f && it.bounds.height() > height * 0.50f }
+        val hasPicker = scrolls.any { it.bounds.height() < height * 0.45f && it.bounds.width() < width * 0.60f }
+        val hasInputs = elements.any { it.editable }
+        val imeKeys = elements.filter {
+            it.bounds.top >= (height * 0.55f).toInt() &&
+                (it.role == "d" || (it.label.length == 1 && !it.label[0].isDigit()))
+        }
+        val keyboardOpen = imeKeys.size >= 8 || elements.any {
+            it.bounds.top >= (height * 0.88f).toInt() &&
+                (it.label.equals("Switch input method", ignoreCase = true) || it.label.equals("Hide keyboard", ignoreCase = true))
+        }
+        val isDialog = elements.size in 3..14 &&
+            !hasInputs &&
+            drawer == null &&
+            elements.any { it.label.equals("Cancel", ignoreCase = true) || it.label.equals("OK", ignoreCase = true) || it.label.equals("Done", ignoreCase = true) }
+
+        val tags = buildList {
+            if (drawer != null) add("DRAWER_OPEN")
+            if (isDialog) add("DIALOG")
+            if (hasPicker) add("PICKER")
+            if (hasInputs) add("FORM")
+            if (keyboardOpen) add("KEYBOARD_OPEN")
+            if (packageName.contains("launcher", ignoreCase = true)) add("HOME")
+            if (isEmpty() && scrolls.isNotEmpty()) add("LIST")
+        }
+        val tagSuffix = if (tags.isNotEmpty()) " [${tags.joinToString("+")}]" else ""
+        appendLine("MAP: $packageName$tagSuffix (${width}x$height, ${elements.size} items)")
+
+        val imeKeySet = imeKeys.map { it.index }.toSet()
+        val header = elements.filter {
+            it.index !in imeKeySet && !it.scrollable && it.label.isNotBlank() && it.bounds.bottom <= (height * 0.16f).toInt()
+        }.take(8)
+        if (header.isNotEmpty()) {
+            appendLine("  top_bar: " + header.joinToString(", ") { "#${it.index} \"${it.label.take(30)}\"" })
+        }
+        val inputs = elements.filter { it.editable }.take(6)
+        if (inputs.isNotEmpty()) {
+            appendLine("  inputs: " + inputs.joinToString(", ") { "#${it.index} \"${it.label.take(30)}\"" })
+        }
+        val toggles = elements.filter { it.checked != null }.take(8)
+        if (toggles.isNotEmpty()) {
+            appendLine("  toggles: " + toggles.joinToString(", ") { "#${it.index} \"${it.label.take(26)}\"[${if (it.checked == true) "ON" else "OFF"}]" })
+        }
+        val sliders = elements.filter { it.progress.isNotEmpty() }.take(4)
+        if (sliders.isNotEmpty()) {
+            appendLine("  sliders: " + sliders.joinToString(", ") { "#${it.index} \"${it.label.take(24)}\"[val=${it.progress}]" })
+        }
+        if (scrolls.isNotEmpty()) {
+            appendLine("  scroll_regions:")
+            scrolls.take(6).forEach { s ->
+                val kind = when {
+                    s.bounds.height() < height * 0.45f && s.bounds.width() < width * 0.60f -> "wheel/picker"
+                    s.bounds.width() < width * 0.90f && s.bounds.height() > height * 0.50f -> "side_panel/drawer"
+                    else -> "list/view"
+                }
+                val edge = when {
+                    s.canScrollBackward && s.canScrollForward -> "more_up,more_down"
+                    s.canScrollForward -> "at_top,more_down"
+                    s.canScrollBackward -> "at_bottom,more_up"
+                    else -> "unknown_edge"
+                }
+                val focusTag = when {
+                    drawer != null && s.index == drawer.index -> " [ACTIVE]"
+                    drawer != null && s.index != drawer.index && s.bounds.width() >= width * 0.90f -> " [behind_panel]"
+                    else -> ""
+                }
+                val valText = if (kind == "wheel/picker") {
+                    val cleaned = s.label.substringBefore("You are now").trim()
+                    if (cleaned.isNotEmpty() && !cleaned.equals("scrollable", ignoreCase = true)) " val=\"${cleaned.take(18)}\"" else ""
+                } else ""
+                appendLine("    - #${s.index} $kind$focusTag$valText [$edge] ${s.bounds.width()}x${s.bounds.height()} (${s.positionTag})")
+            }
+        }
+        val noiseLabels = setOf("scrollable", "icon button", "contact image", "add star", "alternate expand target", "view icon")
+        val dupGroups = elements
+            .filter { it.index !in imeKeySet && !it.scrollable && it.label.length in 2..40 && it.label.lowercase() !in noiseLabels }
+            .groupBy { it.label.lowercase().trim() }
+            .filter { it.value.size >= 2 }
+            .entries
+            .take(4)
+        if (dupGroups.isNotEmpty()) {
+            appendLine("  duplicates:")
+            dupGroups.forEach { (_, list) ->
+                val refs = list.take(4).joinToString(", ") { "#${it.index} (${it.positionTag})" }
+                appendLine("    - \"${list.first().label.take(26)}\" -> $refs")
+            }
+        }
+        if (keyboardOpen) {
+            appendLine("  keyboard: open (hide via press_key(\"hide_keyboard\"))")
+        }
+        val bottom = elements.filter {
+            it.index !in imeKeySet && !it.scrollable && it.label.isNotBlank() && it.bounds.top >= (height * 0.85f).toInt() &&
+                !(keyboardOpen && it.bounds.top < (height * 0.94f).toInt() && it.label.length <= 12 && it.role == "d")
+        }.take(8)
+        if (bottom.isNotEmpty()) {
+            appendLine("  bottom_bar: " + bottom.joinToString(", ") { "#${it.index} \"${it.label.take(26)}\"" })
+        }
+    }.trimEnd()
+
+    /** 1-line summary of what changed compared to the previous snapshot. */
+    fun formatDelta(prev: ScreenSnapshot?): String {
+        if (prev == null || prev.signature == signature) return ""
+        val parts = mutableListOf<String>()
+        if (prev.packageName != packageName) {
+            parts.add("app: ${prev.packageName} -> $packageName")
+        }
+        val prevLabels = prev.elements.map { it.label.lowercase().trim() }.toSet()
+        val added = elements
+            .filter { !it.scrollable && it.label.length in 2..36 && it.label.lowercase().trim() !in prevLabels }
+            .map { "#${it.index} \"${it.label.take(24)}\"" }
+            .take(4)
+        if (added.isNotEmpty()) parts.add("+new: ${added.joinToString(", ")}")
+        val scrollChanges = elements.filter { it.scrollable }.mapNotNull { cur ->
+            val old = prev.elements.firstOrNull { it.scrollable && it.bounds == cur.bounds } ?: return@mapNotNull null
+            val oldState = when {
+                old.canScrollBackward && old.canScrollForward -> "mid"
+                old.canScrollForward -> "at_top"
+                old.canScrollBackward -> "at_bottom"
+                else -> ""
+            }
+            val newState = when {
+                cur.canScrollBackward && cur.canScrollForward -> "mid"
+                cur.canScrollForward -> "at_top"
+                cur.canScrollBackward -> "at_bottom"
+                else -> ""
+            }
+            if (oldState.isNotEmpty() && newState.isNotEmpty() && oldState != newState) {
+                "#${cur.index}: $oldState -> $newState"
+            } else null
+        }.take(2)
+        if (scrollChanges.isNotEmpty()) parts.add("scroll: ${scrollChanges.joinToString(", ")}")
+        if (parts.isEmpty()) {
+            val diff = elements.size - prev.elements.size
+            parts.add("updated (${if (diff >= 0) "+$diff" else "$diff"} items)")
+        }
+        return parts.joinToString(" | ")
+    }
 }
 
 internal fun targetBoundsMatch(

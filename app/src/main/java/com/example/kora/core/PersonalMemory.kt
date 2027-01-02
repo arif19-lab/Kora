@@ -159,10 +159,11 @@ object PersonalMemory {
             runCatching {
                 val geminiKey = KoraSettings(appCtx).config.value.apiKey.trim()
                 ExecutorProviderSettings.ensureLoaded(appCtx)
+                if (!ExecutorProviderSettings.isExecutorAllowed(appCtx)) return@launch
                 val custom = ExecutorProviderSettings.config.value.takeIf { it.active }
                 val cand = when {
-                    geminiKey.isNotEmpty() -> ExecutorProviderSettings.geminiOpenAiConfig(geminiKey, "gemini-flash-lite-latest") to false
                     custom != null -> custom to true
+                    geminiKey.isNotEmpty() -> ExecutorProviderSettings.geminiOpenAiConfig(geminiKey, "gemini-flash-lite-latest") to true
                     else -> return@launch
                 }
 
