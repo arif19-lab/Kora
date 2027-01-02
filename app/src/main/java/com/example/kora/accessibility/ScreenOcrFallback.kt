@@ -12,11 +12,16 @@ import kotlin.coroutines.resume
 object ScreenOcrFallback {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
-    suspend fun read(service: KoraAccessibilityService, startIndex: Int): List<ScreenElement> {
-        val bitmap = ScreenshotCapture.captureRawBitmap(service) ?: return emptyList()
+    suspend fun read(
+        service: KoraAccessibilityService,
+        startIndex: Int,
+        providedBitmap: android.graphics.Bitmap? = null,
+    ): List<ScreenElement> {
+        val ownsBitmap = providedBitmap == null
+        val bitmap = providedBitmap ?: ScreenshotCapture.captureRawBitmap(service) ?: return emptyList()
         val closed = AtomicBoolean(false)
         fun closeBitmap() {
-            if (closed.compareAndSet(false, true) && !bitmap.isRecycled) bitmap.recycle()
+            if (ownsBitmap && closed.compareAndSet(false, true) && !bitmap.isRecycled) bitmap.recycle()
         }
         return try {
             suspendCancellableCoroutine { continuation ->

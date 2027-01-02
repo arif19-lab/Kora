@@ -172,8 +172,42 @@ object ScreenTools {
             snap = runtime.capture(service)
             retries++
         }
-        // Layer 2 fallback: use Shizuku uiautomator dump when Accessibility tree is empty or obscured.
         var source = "accessibility"
+        val needsVisualMap = snap.elements.size <= 3
+        // Capture ONE screenshot bitmap BEFORE any UiAutomator fallback — running `uiautomator dump`
+        // unbinds KoraAccessibilityService on Android, causing takeScreenshot() to fail with code=1.
+        val sharedBmp = if (needsVisualMap) ScreenshotCapture.captureRawBitmap(service) else null
+        try {
+            val ocr = com.example.kora.accessibility.ScreenOcrFallback.read(
+                service,
+                snap.elements.maxOfOrNull { it.index } ?: 0,
+                providedBitmap = sharedBmp,
+            ).let { com.example.kora.accessibility.ScreenOcrFallback.supplement(snap.elements, it) }
+            if (needsVisualMap && sharedBmp != null) {
+                val (sw, sh) = KoraAccessibilityService.screenSize(service)
+                val visual = com.example.kora.accessibility.VisualMapFallback.extract(
+                    bitmap = sharedBmp,
+                    screenW = sw,
+                    screenH = sh,
+                    ocr = ocr,
+                    startIndex = snap.elements.maxOfOrNull { it.index } ?: 0,
+                )
+                if (visual.isNotEmpty()) {
+                    snap = snap.copy(elements = snap.elements + visual)
+                    runtime.storeLiveSnapshot(snap)
+                    source = if (ocr.isNotEmpty()) "visual_geometry+ocr" else "visual_geometry"
+                    return snap to source
+                }
+            }
+            if (ocr.isNotEmpty()) {
+                snap = snap.copy(elements = snap.elements + ocr)
+                runtime.storeLiveSnapshot(snap)
+                source = if (source == "accessibility") "accessibility+ocr" else "$source+ocr"
+            }
+        } finally {
+            if (sharedBmp != null && !sharedBmp.isRecycled) sharedBmp.recycle()
+        }
+        // Layer 2 fallback: only call Shizuku uiautomator dump if Accessibility + visual capture still yielded <= 1 item.
         if (snap.elements.size <= 1) {
             val (sw, sh) = KoraAccessibilityService.screenSize(service)
             com.example.kora.accessibility.UiAutomatorFallback.dumpIfAvailable(sw, sh)?.let { dumped ->
@@ -183,43 +217,6 @@ object ScreenTools {
                     source = "uiautomator"
                 }
             }
-        }
-        // Accessibility can expose many controls while still omitting visible text. OCR
-        // supplements that tree on every observed frame; its elements are read-only and
-        // duplicate labels already covered by the native tree are discarded.
-        val ocr = com.example.kora.accessibility.ScreenOcrFallback.read(
-            service,
-            snap.elements.maxOfOrNull { it.index } ?: 0,
-        ).let { com.example.kora.accessibility.ScreenOcrFallback.supplement(snap.elements, it) }
-        // On games / Canvas / custom Flutter screens with almost no Accessibility nodes, run on-device
-        // edge-box contour detection and fuse boxes with OCR lines so the agent gets a real button map.
-        if (snap.elements.size <= 3) {
-            val (sw, sh) = KoraAccessibilityService.screenSize(service)
-            val bmp = ScreenshotCapture.captureRawBitmap(service)
-            if (bmp != null) {
-                try {
-                    val visual = com.example.kora.accessibility.VisualMapFallback.extract(
-                        bitmap = bmp,
-                        screenW = sw,
-                        screenH = sh,
-                        ocr = ocr,
-                        startIndex = snap.elements.maxOfOrNull { it.index } ?: 0,
-                    )
-                    if (visual.isNotEmpty()) {
-                        snap = snap.copy(elements = snap.elements + visual)
-                        runtime.storeLiveSnapshot(snap)
-                        source = if (ocr.isNotEmpty()) "visual_geometry+ocr" else "visual_geometry"
-                        return snap to source
-                    }
-                } finally {
-                    if (!bmp.isRecycled) bmp.recycle()
-                }
-            }
-        }
-        if (ocr.isNotEmpty()) {
-            snap = snap.copy(elements = snap.elements + ocr)
-            runtime.storeLiveSnapshot(snap)
-            source = if (source == "accessibility") "accessibility+ocr" else "$source+ocr"
         }
         return snap to source
     }

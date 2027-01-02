@@ -25,18 +25,20 @@ object VisualMapFallback {
         ocr: List<ScreenElement>,
         startIndex: Int,
     ): List<ScreenElement> {
-        val scaled = Bitmap.createScaledBitmap(bitmap, GRID_W, GRID_H, true)
-        val lum = IntArray(GRID_W * GRID_H)
-        val pixels = IntArray(GRID_W * GRID_H)
-        scaled.getPixels(pixels, 0, GRID_W, 0, 0, GRID_W, GRID_H)
+        val gridW = if (screenW > screenH) GRID_H else GRID_W
+        val gridH = if (screenW > screenH) GRID_W else GRID_H
+        val scaled = Bitmap.createScaledBitmap(bitmap, gridW, gridH, true)
+        val lum = IntArray(gridW * gridH)
+        val pixels = IntArray(gridW * gridH)
+        scaled.getPixels(pixels, 0, gridW, 0, 0, gridW, gridH)
         if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
 
         for (i in pixels.indices) {
             val p = pixels[i]
             lum[i] = (Color.red(p) * 3 + Color.green(p) * 6 + Color.blue(p)) / 10
         }
-        val boxes = detectFromLuminance(lum, GRID_W, GRID_H)
-        return fuseWithOcr(boxes, GRID_W, GRID_H, screenW, screenH, ocr, startIndex)
+        val boxes = detectFromLuminance(lum, gridW, gridH)
+        return fuseWithOcr(boxes, gridW, gridH, screenW, screenH, ocr, startIndex)
     }
 
     /** Pure JVM contour/box detector over a grayscale luminance grid. */
