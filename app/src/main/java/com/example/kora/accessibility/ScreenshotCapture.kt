@@ -36,6 +36,9 @@ object ScreenshotCapture {
                 val outH = (raw.height * scale).toInt().coerceAtLeast(1)
                 val mutable = Bitmap.createScaledBitmap(raw, outW, outH, true)
                     .copy(Bitmap.Config.ARGB_8888, true)
+                if (elements.size <= 3) {
+                    drawNormalizedRuler(mutable)
+                }
                 if (elements.isNotEmpty()) {
                     drawSetOfMark(mutable, elements, scale)
                 }
@@ -101,6 +104,60 @@ object ScreenshotCapture {
             placedTags.add(badge)
             canvas.drawRoundRect(badge, 4f, 4f, bgPaint)
             canvas.drawText(tag, badge.left + pad, badge.bottom - 5f, txtPaint)
+        }
+    }
+
+    /** Subtle 0..1000 coordinate ruler & hairlines drawn on sparse/game/Canvas screens so vision models never guess tap_at coordinates. */
+    private fun drawNormalizedRuler(bitmap: Bitmap) {
+        val canvas = Canvas(bitmap)
+        val w = bitmap.width.toFloat()
+        val h = bitmap.height.toFloat()
+        val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(72, 0, 229, 255)
+            strokeWidth = 1f
+        }
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 0, 229, 255)
+            strokeWidth = 1.5f
+        }
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 8, 12, 20)
+            style = Paint.Style.FILL
+        }
+        val lblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0, 240, 255)
+            textSize = 11f
+            isFakeBoldText = true
+        }
+        // Vertical 0..1000 lines & labels (major every 100, minor ticks every 50)
+        for (v in 50..950 step 50) {
+            val x = (v / 1000f) * w
+            if (v % 100 == 0) {
+                canvas.drawLine(x, 0f, x, h, linePaint)
+                val t = v.toString()
+                val tw = lblPaint.measureText(t)
+                val rx = (x - tw / 2f).coerceIn(1f, w - tw - 3f)
+                canvas.drawRect(rx - 1f, h - 15f, rx + tw + 2f, h - 1f, bgPaint)
+                canvas.drawText(t, rx, h - 4f, lblPaint)
+            } else {
+                canvas.drawLine(x, 0f, x, 8f, tickPaint)
+                canvas.drawLine(x, h - 8f, x, h, tickPaint)
+            }
+        }
+        // Horizontal 0..1000 lines & labels (major every 100, minor ticks every 50)
+        for (v in 50..950 step 50) {
+            val y = (v / 1000f) * h
+            if (v % 100 == 0) {
+                canvas.drawLine(0f, y, w, y, linePaint)
+                val t = v.toString()
+                val tw = lblPaint.measureText(t)
+                val ry = (y + 4f).coerceIn(12f, h - 4f)
+                canvas.drawRect(1f, ry - 10f, tw + 4f, ry + 2f, bgPaint)
+                canvas.drawText(t, 2f, ry, lblPaint)
+            } else {
+                canvas.drawLine(0f, y, 8f, y, tickPaint)
+                canvas.drawLine(w - 8f, y, w, y, tickPaint)
+            }
         }
     }
 
