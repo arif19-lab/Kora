@@ -341,7 +341,16 @@ object KoraToolRegistry {
     ): ToolOutcome {
         val started = System.currentTimeMillis()
         val service = KoraAccessibilityService.instance
+        val prevSnap = runtime.lastSnapshot
         val liveScreen = service?.let { runCatching { runtime.capture(it) }.getOrNull() }
+        // Preserve a richer visual_geometry+ocr snapshot on the same app so press() can tap visual_btn nodes.
+        if (prevSnap != null && liveScreen != null &&
+            prevSnap.packageName == liveScreen.packageName &&
+            prevSnap.elements.size > liveScreen.elements.size &&
+            prevSnap.elements.any { it.role == "visual_btn" || it.role == "visual_icon" || it.role == "ocr_text" }
+        ) {
+            runtime.storeLiveSnapshot(prevSnap)
+        }
         val risk = ActionRiskPolicy.approvalReason(name, args, liveScreen, userAuthorizedOrdinaryDeletion)
         val approved = risk == null || requestRiskApproval(risk)
 
