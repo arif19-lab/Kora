@@ -156,16 +156,31 @@ object KoraMcpServer {
         return fresh
     }
 
-    fun endpointUrl(): String {
+    fun tailscaleIpAddress(): String? = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList()?.forEach { iface ->
+            iface.inetAddresses?.toList()?.forEach { addr ->
+                if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                    val b = addr.address
+                    // Tailscale uses CGNAT 100.64.0.0/10
+                    if (b.size == 4 && (b[0].toInt() and 0xFF) == 100 && (b[1].toInt() and 0xC0) == 64) {
+                        return@runCatching addr.hostAddress
+                    }
+                }
+            }
+        }
+        null
+    }.getOrNull()
+
+    fun endpointUrl(hostOverride: String? = null): String {
         val s = _state.value
-        val host = if (s.localOnly) "127.0.0.1" else localIpAddress()
+        val host = hostOverride ?: if (s.localOnly) "127.0.0.1" else localIpAddress()
         return "http://$host:${s.port}/mcp"
     }
 
-    fun configSnippet(): String = buildJsonObject {
+    fun configSnippet(hostOverride: String? = null): String = buildJsonObject {
         put("mcpServers", buildJsonObject {
             put("kora", buildJsonObject {
-                put("url", endpointUrl())
+                put("url", endpointUrl(hostOverride))
                 put("headers", buildJsonObject {
                     put("Authorization", "Bearer ${_state.value.token}")
                 })

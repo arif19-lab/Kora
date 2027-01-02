@@ -74,6 +74,23 @@ class VoiceCallActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Hide floating overlay completely while full-screen Call Activity is active
+        com.example.kora.overlay.KoraOrbOverlay.setCallScreenActive(true)
+        com.example.kora.overlay.KoraOrbOverlay.hide()
+    }
+
+    override fun onStop() {
+        com.example.kora.overlay.KoraOrbOverlay.setCallScreenActive(false)
+        // Show compact floating island overlay when call activity is minimized to Home/background
+        if (VoiceCallSession.isCallActive() && !explicitEnd && !isChangingConfigurations) {
+            com.example.kora.overlay.KoraOrbOverlay.show(applicationContext)
+            com.example.kora.overlay.KoraOrbOverlay.setIslandMode(true)
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
         // NEVER kill the active call when Android/ColorOS finishes an excludeFromRecents overlay
         // upon launching another app (e.g. open_app("Calculator") or open_app("YouTube")).

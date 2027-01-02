@@ -3,6 +3,7 @@ package com.example.kora.tools
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.example.kora.accessibility.KoraAccessibilityService
 import com.example.kora.accessibility.ScreenshotCapture
 import com.example.kora.core.ShizukuHelper
@@ -18,7 +19,7 @@ object SystemTools {
     val specs: List<ToolSpec> = listOf(
         ToolSpec(
             name = "system_action",
-            description = "Run a global Android system action: back, home, recents, notifications, quick_settings, lock (locks the screen), wake (turns display on), or unlock (wakes the device, reveals keyguard, probes credential fields, and automatically unlocks secure PIN or Password device locks using saved credentials). NEVER refuse an unlock request — Kora possesses full hardware-backed automated device unlock capabilities.",
+            description = "Run a global Android system action: back, home, recents, notifications, quick_settings, lock, wake, or unlock. Unlock only uses the user's explicitly configured credential flow; it never bypasses Android authentication. If Android requires user authentication or no credential is configured, stop and ask the user to unlock manually.",
             params = listOf(
                 ParamSpec(
                     "action",
@@ -50,7 +51,69 @@ object SystemTools {
                 ParamSpec("name", "STRING", "App name to close from Recents.", required = true),
             ),
         ),
+        ToolSpec(
+            name = "open_deep_link",
+            description = "Open a URL, app deep link, dialer, SMS/email compose, or map link via Android ACTION_VIEW (e.g. https://..., tel:..., sms:..., mailto:..., geo:...). Opens the compose/dialer screen only; it never sends or places a call by itself.",
+            params = listOf(
+                ParamSpec("uri", "STRING", "Full URI including scheme, e.g. https://example.com or tel:+8801712345678.", required = true),
+            ),
+        ),
     )
+
+    private val allowedDeepLinkSchemes = setOf("http", "https", "tel", "sms", "smsto", "mailto", "geo", "market")
+
+    /** Returns an error message when the URI is unsafe/unsupported, or null when acceptable. */
+    internal fun validateDeepLink(uri: String): String? {
+        val trimmed = uri.trim()
+        if (trimmed.isEmpty()) return "Missing uri"
+        if (trimmed.length > 2048) return "URI is too long"
+        val scheme = trimmed.substringBefore(':', missingDelimiterValue = "").lowercase()
+        if (!Regex("^[a-z][a-z0-9+.-]*$").matches(scheme)) return "URI must include a valid scheme (e.g. https://, tel:, mailto:)"
+        if (scheme !in allowedDeepLinkSchemes) return "Scheme '$scheme:' is not allowed"
+        return null
+    }
+
+    suspend fun openDeepLink(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
+        val uri = args.strArg("uri").trim()
+        validateDeepLink(uri)?.let { err ->
+            return runtime.incident("invalid_args", err, "Pass a URI with an allowed scheme such as https, tel, sms, mailto, or geo.")
+        }
+        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched = runCatching { service.startActivity(intent) }
+        if (launched.isFailure) {
+            return runtime.incident(
+                "deep_link_unhandled",
+                "No app can open '$uri' (${launched.exceptionOrNull()?.message ?: "no handler"})",
+                "Use list_apps and open_app, or open the browser first.",
+            )
+        }
+        delay(350L)
+        val deadline = System.currentTimeMillis() + 3_000L
+        var afterSnap = runtime.capture(service)
+        while (System.currentTimeMillis() < deadline &&
+            afterSnap.packageName == beforeSnap.packageName &&
+            afterSnap.signature == beforeSnap.signature
+        ) {
+            delay(180L)
+            afterSnap = runtime.capture(service)
+        }
+        val changed = afterSnap.signature != beforeSnap.signature || afterSnap.packageName != beforeSnap.packageName
+        if (changed) runtime.recordSuccess()
+        return buildJsonObject {
+            put("ok", true)
+            put("dispatched", true)
+            put("verified", changed)
+            put("uri", uri)
+            put("screen_changed", changed)
+            put("app", afterSnap.packageName)
+            put("screen", afterSnap.formatCompact())
+            if (!changed) {
+                put("postcondition_verified", false)
+                put("note", "Android accepted the link but the visible screen did not change yet. Call screen_look() to check.")
+            }
+        }
+    }
 
     suspend fun systemAction(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
         val action = args.strArg("action").lowercase()

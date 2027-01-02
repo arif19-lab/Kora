@@ -34,12 +34,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.hypot
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.kora.core.DeviceAccessSettings
@@ -78,6 +91,7 @@ fun DeviceAccessSection(settings: DeviceAccessSettings, localTasks: Boolean = fa
     var testRunning by remember { mutableStateOf(false) }
     var testStatus by remember { mutableStateOf("") }
     var testResult by remember { mutableStateOf<String?>(null) }
+    var confirmDisableOff by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     fun change(action: () -> Unit, done: () -> Unit = {}) {
@@ -117,18 +131,16 @@ fun DeviceAccessSection(settings: DeviceAccessSettings, localTasks: Boolean = fa
         ListRow(
             icon = KoraIcons.Lock,
             title = if (localTasks) "Lock & unlock" else "Lock & unlock",
-            subtitle = if (localTasks) {
-                "Allow lock and unlock for tasks"
-            } else {
-                "Allow remote lock and unlock"
-            },
             first = true,
             iconTint = androidx.compose.ui.graphics.Color(0xFFF97316),
             iconBg = androidx.compose.ui.graphics.Color(0xFFF97316).copy(alpha = boxAlpha),
             onClick = {
                 if (!busy) {
-                    val on = !unlockEnabled
-                    change({ if (localTasks) settings.setLocalEnabled(on) else settings.setEnabled(on) })
+                    if (unlockEnabled) {
+                        confirmDisableOff = true
+                    } else {
+                        change({ if (localTasks) settings.setLocalEnabled(true) else settings.setEnabled(true) })
+                    }
                 }
             },
         ) {
@@ -136,163 +148,176 @@ fun DeviceAccessSection(settings: DeviceAccessSettings, localTasks: Boolean = fa
                 checked = unlockEnabled,
                 onCheckedChange = { on ->
                     if (!busy) {
-                        change({ if (localTasks) settings.setLocalEnabled(on) else settings.setEnabled(on) })
+                        if (!on) {
+                            confirmDisableOff = true
+                        } else {
+                            change({ if (localTasks) settings.setLocalEnabled(true) else settings.setEnabled(true) })
+                        }
                     }
                 },
             )
         }
 
-        val credentialSubtitle = when {
-            unsupported -> "Requires Android 13+"
-            failed -> "Failed to save"
-            config.blocked -> "Blocked by security policy"
-            config.kind == CredentialKind.Pin -> "PIN configured"
-            config.kind == CredentialKind.Password -> "Password configured"
-            config.kind == CredentialKind.Pattern -> "Pattern configured"
-            missingRequiredCredential -> "Required when locked"
-            else -> "Not set"
-        }
-        val credentialValue = when {
-            unsupported -> "N/A"
-            config.blocked -> "Blocked"
-            config.kind == CredentialKind.Pin -> "PIN"
-            config.kind == CredentialKind.Password -> "Password"
-            config.kind == CredentialKind.Pattern -> "Pattern"
-            missingRequiredCredential -> "Set"
-            else -> "None"
-        }
-        val credentialTone = when {
-            unsupported || config.blocked || missingRequiredCredential || failed -> ValueTone.Warn
-            config.kind != null -> ValueTone.Ok
-            else -> ValueTone.Plain
-        }
-
-        ListRow(
-            icon = KoraIcons.Keyboard,
-            title = "Unlock credential",
-            subtitle = credentialSubtitle,
-            iconTint = androidx.compose.ui.graphics.Color(0xFF0EA5E9),
-            iconBg = androidx.compose.ui.graphics.Color(0xFF0EA5E9).copy(alpha = boxAlpha),
-            onClick = if (!unsupported && !busy) {
-                {
-                    kind = config.kind ?: CredentialKind.Pin
-                    editing = true
-                }
-            } else {
-                null
-            },
-        ) {
-            androidx.compose.foundation.layout.Row(
-                modifier = androidx.compose.ui.Modifier
-                    .background(c.fill, RoundedCornerShape(8.dp))
-                    .border(1.dp, c.hair, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                RowValue(credentialValue, credentialTone)
-                if (!unsupported) RowChevron()
+        if (unlockEnabled) {
+            val credentialValue = when {
+                unsupported -> "N/A"
+                config.blocked -> "Blocked"
+                config.kind == CredentialKind.Pin -> "PIN"
+                config.kind == CredentialKind.Password -> "Password"
+                config.kind == CredentialKind.Pattern -> "Pattern"
+                missingRequiredCredential -> "Set"
+                else -> "None"
             }
-        }
+            val credentialTone = when {
+                unsupported || config.blocked || missingRequiredCredential || failed -> ValueTone.Warn
+                config.kind != null -> ValueTone.Ok
+                else -> ValueTone.Plain
+            }
 
-        if (config.kind != null && !unsupported) {
             ListRow(
-                icon = KoraIcons.Play,
-                title = "Test lock & unlock",
-                subtitle = if (testRunning) testStatus else "Auto-lock & unlock test",
-                iconTint = androidx.compose.ui.graphics.Color(0xFF10B981),
-                iconBg = androidx.compose.ui.graphics.Color(0xFF10B981).copy(alpha = boxAlpha),
-                onClick = if (!busy && !testRunning) {
+                icon = KoraIcons.Keyboard,
+                title = "Unlock credential",
+                iconTint = androidx.compose.ui.graphics.Color(0xFF0EA5E9),
+                iconBg = androidx.compose.ui.graphics.Color(0xFF0EA5E9).copy(alpha = boxAlpha),
+                onClick = if (!unsupported && !busy) {
                     {
-                        testRunning = true
-                        testStatus = "Locking in 3 seconds..."
-                        scope.launch {
-                            try {
-                                kotlinx.coroutines.delay(3000)
-                                val service = com.example.kora.accessibility.KoraAccessibilityService.instance
-                                var locked = false
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P && service != null) {
-                                    locked = service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
-                                }
-                                if (!locked) {
-                                    com.example.kora.core.ShizukuHelper.runCommand("input keyevent 26")
-                                }
-                                kotlinx.coroutines.delay(2500)
-                                testStatus = "Unlocking device..."
-                                val startTime = System.currentTimeMillis()
-                                val deviceAccess = com.example.kora.KoraApp.instance.deviceAccess.access
-                                val res = withContext(Dispatchers.IO) { deviceAccess.unlockLocal() }
-                                val duration = System.currentTimeMillis() - startTime
-                                testResult = if (res.status == "unlocked") {
-                                    val methodsText = if (res.activeMethods.isNotEmpty()) {
-                                        "\n\nExact Execution Log:\n" + res.activeMethods.mapIndexed { i, line ->
-                                            "${i + 1}. $line"
-                                        }.joinToString("\n")
-                                    } else ""
-                                    "Success! Device unlocked in ${duration}ms.$methodsText"
-                                } else {
-                                    val traceText = if (res.activeMethods.isNotEmpty()) {
-                                        "\n\nExact Execution Log:\n" + res.activeMethods.mapIndexed { i, line ->
-                                            "${i + 1}. $line"
-                                        }.joinToString("\n")
-                                    } else ""
-                                    "Result: ${res.status}$traceText\nDiagnostics: ${res.keyguardDiagnostics.joinToString()}"
-                                }
-                            } catch (_: Exception) {
-                                testResult = "Test failed with error."
-                            } finally {
-                                testRunning = false
-                                testStatus = ""
-                            }
-                        }
+                        kind = config.kind ?: CredentialKind.Pin
+                        editing = true
                     }
-                } else null,
-            ) {
-                if (testRunning) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = androidx.compose.ui.Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = c.accent,
-                    )
-                } else {
-                    androidx.compose.foundation.layout.Row(
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        RowValue("Test", ValueTone.Link)
-                        RowChevron()
-                    }
-                }
-            }
-
-            ListRow(
-                icon = KoraIcons.Trash,
-                title = "Clear credential",
-                subtitle = "Remove saved PIN or password",
-                iconTint = androidx.compose.ui.graphics.Color(0xFFEF4444),
-                iconBg = androidx.compose.ui.graphics.Color(0xFFEF4444).copy(alpha = boxAlpha),
-                onClick = if (!busy && !testRunning) {
-                    { confirmClear = true }
                 } else {
                     null
                 },
             ) {
-                androidx.compose.foundation.layout.Box(
+                androidx.compose.foundation.layout.Row(
                     modifier = androidx.compose.ui.Modifier
-                        .background(c.bad.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
-                        .border(1.dp, c.bad.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                        .background(c.fill, RoundedCornerShape(8.dp))
+                        .border(1.dp, c.hair, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = "Clear",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.bad,
-                    )
+                    RowValue(credentialValue, credentialTone)
+                    if (!unsupported) RowChevron()
+                }
+            }
+
+            if (config.kind != null && !unsupported) {
+                ListRow(
+                    icon = KoraIcons.Play,
+                    title = "Test lock & unlock",
+                    iconTint = androidx.compose.ui.graphics.Color(0xFF10B981),
+                    iconBg = androidx.compose.ui.graphics.Color(0xFF10B981).copy(alpha = boxAlpha),
+                    onClick = if (!busy && !testRunning) {
+                        {
+                            testRunning = true
+                            testStatus = "Locking in 3 seconds..."
+                            scope.launch {
+                                try {
+                                    kotlinx.coroutines.delay(3000)
+                                    val service = com.example.kora.accessibility.KoraAccessibilityService.instance
+                                    var locked = false
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P && service != null) {
+                                        locked = service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+                                    }
+                                    if (!locked) {
+                                        com.example.kora.core.ShizukuHelper.runCommand("input keyevent 26")
+                                    }
+                                    kotlinx.coroutines.delay(2500)
+                                    testStatus = "Unlocking device..."
+                                    val startTime = System.currentTimeMillis()
+                                    val deviceAccess = com.example.kora.KoraApp.instance.deviceAccess.access
+                                    val res = withContext(Dispatchers.IO) { deviceAccess.unlockLocal() }
+                                    val duration = System.currentTimeMillis() - startTime
+                                    testResult = if (res.status == "unlocked") {
+                                        val methodsText = if (res.activeMethods.isNotEmpty()) {
+                                            "\n\nExact Execution Log:\n" + res.activeMethods.mapIndexed { i, line ->
+                                                "${i + 1}. $line"
+                                            }.joinToString("\n")
+                                        } else ""
+                                        "Success! Device unlocked in ${duration}ms.$methodsText"
+                                    } else {
+                                        val traceText = if (res.activeMethods.isNotEmpty()) {
+                                            "\n\nExact Execution Log:\n" + res.activeMethods.mapIndexed { i, line ->
+                                                "${i + 1}. $line"
+                                            }.joinToString("\n")
+                                        } else ""
+                                        "Result: ${res.status}$traceText\nDiagnostics: ${res.keyguardDiagnostics.joinToString()}"
+                                    }
+                                } catch (_: Exception) {
+                                    testResult = "Test failed with error."
+                                } finally {
+                                    testRunning = false
+                                    testStatus = ""
+                                }
+                            }
+                        }
+                    } else null,
+                ) {
+                    if (testRunning) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = androidx.compose.ui.Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = c.accent,
+                        )
+                    } else {
+                        androidx.compose.foundation.layout.Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            RowValue("Test", ValueTone.Link)
+                            RowChevron()
+                        }
+                    }
+                }
+
+                ListRow(
+                    icon = KoraIcons.Trash,
+                    title = "Clear credential",
+                    iconTint = androidx.compose.ui.graphics.Color(0xFFEF4444),
+                    iconBg = androidx.compose.ui.graphics.Color(0xFFEF4444).copy(alpha = boxAlpha),
+                    onClick = if (!busy && !testRunning) {
+                        { confirmClear = true }
+                    } else {
+                        null
+                    },
+                ) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier
+                            .background(c.bad.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                            .border(1.dp, c.bad.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Clear",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.bad,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (confirmDisableOff) {
+        LockUnlockDisableDialog(
+            onConfirmDisable = {
+                confirmDisableOff = false
+                change(
+                    action = {
+                        if (localTasks) settings.setLocalEnabled(false) else settings.setEnabled(false)
+                        settings.clearCredential()
+                    },
+                    done = {
+                        closeEditor()
+                        testResult = null
+                        testRunning = false
+                    },
+                )
+            },
+            onDismiss = { confirmDisableOff = false },
+        )
     }
 
     if (testResult != null) {
@@ -496,53 +521,12 @@ fun DeviceAccessSection(settings: DeviceAccessSettings, localTasks: Boolean = fa
     }
 
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { if (!busy) confirmClear = false },
-            containerColor = c.surface,
-            titleContentColor = c.ink,
-            textContentColor = c.ink2,
-            shape = RoundedCornerShape(18.dp),
-            title = {
-                Text(
-                    text = "Clear credential?",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.ink,
-                )
+        CredentialClearDialog(
+            onConfirmClear = {
+                confirmClear = false
+                change({ settings.clearCredential() })
             },
-            text = {
-                Text(
-                    text = "This will remove the saved PIN or password from this device.",
-                    fontSize = 13.sp,
-                    color = c.ink2,
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.Button(
-                    onClick = {
-                        confirmClear = false
-                        change({ settings.clearCredential() })
-                    },
-                    enabled = !busy,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = c.bad,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
-                    ),
-                ) {
-                    Text("Clear", fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.OutlinedButton(
-                    onClick = { confirmClear = false },
-                    enabled = !busy,
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, c.hair),
-                ) {
-                    Text("Cancel", color = c.ink2, fontWeight = FontWeight.Medium)
-                }
-            },
+            onDismiss = { confirmClear = false },
         )
     }
 }
@@ -643,6 +627,194 @@ private fun PatternInputGrid(
                 radius = if (active) 14f else 10f,
                 center = center,
             )
+        }
+    }
+}
+
+@Composable
+private fun LockUnlockDisableDialog(
+    onConfirmDisable: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = KoraUi.colors
+    val cardBg = if (c.isDark) Color(0xFF1C1C1E) else Color.White
+    val redColor = Color(0xFFEF4444)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(cardBg)
+                .border(0.6.dp, c.hair, RoundedCornerShape(24.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(redColor.copy(alpha = if (c.isDark) 0.18f else 0.13f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        KoraIcons.Lock,
+                        contentDescription = null,
+                        tint = redColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Turn off lock & unlock?",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.ink,
+                    )
+                    Text(
+                        text = "All saved credentials will be cleared",
+                        fontSize = 12.5.sp,
+                        color = c.ink2,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = c.hair)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, c.hair),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = c.ink),
+                ) {
+                    Text("Cancel", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.ink)
+                }
+
+                Button(
+                    onClick = onConfirmDisable,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = redColor,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("Turn Off", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CredentialClearDialog(
+    onConfirmClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = KoraUi.colors
+    val cardBg = if (c.isDark) Color(0xFF1C1C1E) else Color.White
+    val redColor = Color(0xFFEF4444)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(cardBg)
+                .border(0.6.dp, c.hair, RoundedCornerShape(24.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(redColor.copy(alpha = if (c.isDark) 0.18f else 0.13f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        KoraIcons.Trash,
+                        contentDescription = null,
+                        tint = redColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Clear credential?",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.ink,
+                    )
+                    Text(
+                        text = "Remove saved PIN or password from Kora",
+                        fontSize = 12.5.sp,
+                        color = c.ink2,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = c.hair)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, c.hair),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = c.ink),
+                ) {
+                    Text("Cancel", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.ink)
+                }
+
+                Button(
+                    onClick = onConfirmClear,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = redColor,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("Clear", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+            }
         }
     }
 }

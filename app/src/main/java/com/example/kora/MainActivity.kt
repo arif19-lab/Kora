@@ -49,7 +49,7 @@ import com.example.kora.ui.SettingsScreen
 import com.example.kora.ui.VoiceCallScreen
 import com.example.kora.ui.theme.KoraTheme
 
-private enum class KoraRoute { Home, Call, Settings, PhoneControl, AppAccess, Notifications, FreeTtsApps, PairingWizard, Recovery, GeminiModel, Provider, Mcp, PersonalMemory }
+private enum class KoraRoute { Home, Call, Settings, PhoneControl, AppAccess, Notifications, FreeTtsApps, PairingWizard, Recovery, GeminiModel, Provider, Mcp, PersonalMemory, AppMemory }
 
 class MainActivity : ComponentActivity() {
     private val wakeTrigger = kotlinx.coroutines.flow.MutableStateFlow(0L)
@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = route != KoraRoute.Home) {
                     route = when (route) {
                         KoraRoute.Provider -> KoraRoute.GeminiModel
-                        KoraRoute.PhoneControl, KoraRoute.AppAccess, KoraRoute.Notifications, KoraRoute.Recovery, KoraRoute.GeminiModel, KoraRoute.Mcp, KoraRoute.PersonalMemory -> KoraRoute.Settings
+                        KoraRoute.PhoneControl, KoraRoute.AppAccess, KoraRoute.Notifications, KoraRoute.Recovery, KoraRoute.GeminiModel, KoraRoute.Mcp, KoraRoute.PersonalMemory, KoraRoute.AppMemory -> KoraRoute.Settings
                         KoraRoute.PairingWizard -> KoraRoute.PhoneControl
                         KoraRoute.FreeTtsApps -> KoraRoute.Notifications
                         KoraRoute.Settings, KoraRoute.Call -> KoraRoute.Home
@@ -283,6 +283,7 @@ class MainActivity : ComponentActivity() {
                             onOpenProvider = { route = KoraRoute.Provider },
                             onOpenMcp = { route = KoraRoute.Mcp },
                             onOpenPersonalMemory = { route = KoraRoute.PersonalMemory },
+                            onOpenAppMemory = { route = KoraRoute.AppMemory },
                             onOpenPhoneControl = { route = KoraRoute.PhoneControl },
                             onOpenAppAccess = { route = KoraRoute.AppAccess },
                             onOpenNotifications = { route = KoraRoute.Notifications },
@@ -382,6 +383,9 @@ class MainActivity : ComponentActivity() {
                             onBack = { route = KoraRoute.Settings },
                         )
                         KoraRoute.PersonalMemory -> com.example.kora.ui.PersonalMemoryScreen(
+                            onBack = { route = KoraRoute.Settings },
+                        )
+                        KoraRoute.AppMemory -> com.example.kora.ui.AppMemoryScreen(
                             onBack = { route = KoraRoute.Settings },
                         )
                     }

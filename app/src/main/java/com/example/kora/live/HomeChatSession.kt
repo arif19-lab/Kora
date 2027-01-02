@@ -8,6 +8,7 @@ import com.example.kora.core.KoraSettings
 import com.example.kora.overlay.AgentHudOverlay
 import com.example.kora.tools.KoraToolRegistry
 import com.example.kora.tools.TaskExecutor
+import com.example.kora.tools.boolArg
 import com.example.kora.tools.strArg
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -530,7 +531,8 @@ object HomeChatSession {
                         val screen = com.example.kora.accessibility.KoraAccessibilityService.instance?.let { service ->
                             runCatching { service.snapshot() }.getOrNull()
                         }
-                        val risk = com.example.kora.tools.ActionRiskPolicy.approvalReason(tool, call.argsJson, screen)
+                        val userAuthorizedDeletion = call.argsJson.boolArg("user_authorized") == true
+                        val risk = com.example.kora.tools.ActionRiskPolicy.approvalReason(tool, call.argsJson, screen, userAuthorizedDeletion)
                         if (risk != null && !KoraToolRegistry.requestRiskApproval(risk)) {
                             buildJsonObject {
                                 put("ok", false)
@@ -542,7 +544,11 @@ object HomeChatSession {
                             com.example.kora.mcp.McpClientManager.callMcpTool(tool, call.argsJson)
                         }
                     } else null
-                    val outcomeResponse = mcpResult ?: KoraToolRegistry.execute(tool, call.argsJson).response
+                    val outcomeResponse = mcpResult ?: KoraToolRegistry.execute(
+                        tool,
+                        call.argsJson,
+                        call.argsJson.boolArg("user_authorized") == true,
+                    ).response
                     if (mcpResult != null && outcomeResponse["error"]?.toString()?.trim('"') == "approval_denied_or_timed_out") {
                         append("agent", "Action was not approved, so I stopped this turn without retrying it.")
                         AgentHudOverlay.hide()

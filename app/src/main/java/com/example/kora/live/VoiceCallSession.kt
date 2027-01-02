@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.kora.core.KoraConfig
 import com.example.kora.core.KoraLog
 import com.example.kora.tools.KoraToolRegistry
+import com.example.kora.tools.boolArg
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +55,40 @@ object VoiceCallSession {
 
     private var scope: CoroutineScope? = null
     private var appContext: Context? = null
+
+    fun isCallActive(): Boolean = _state.value == CallState.Live || _state.value == CallState.Connecting
+
+    fun approvalContext(): Context? = appContext.takeIf { isCallActive() }
+
+    fun speakApprovalPrompt(action: String) {
+        if (!isCallActive()) return
+        val userFriendlyAction = action
+            .removePrefix("This action needs your approval: ")
+            .removeSuffix(". Say allow or deny.")
+            .trim()
+        client?.sendText("[System Note: The tool action '$userFriendlyAction' requires user approval. Briefly ask the user in your natural conversational voice if they allow or approve this action. Do not read raw system text or shell commands verbatim.]")
+    }
+
+    private fun checkVoiceApprovalFromUtterance(rawText: String) {
+        if (!com.example.kora.overlay.AgentHudOverlay.isApprovalPending()) return
+        val lower = rawText.lowercase().trim()
+        if (lower.isBlank()) return
+        val allowKeywords = listOf(
+            "allow", "approve", "yes", "yeah", "sure", "ok", "okay", "do it", "go ahead", "accept", "confirm", "proceed",
+            "হ্যাঁ", "অনুমতি", "দাও", "করো", "করুন", "ঠিক আছে", "আচ্ছা", "চালাও", "মঞ্জুর", "কর"
+        )
+        val denyKeywords = listOf(
+            "deny", "reject", "no", "don't", "stop", "cancel", "refuse", "never",
+            "না", "দিয়ো না", "দেবেন না", "কোরো না", "করবে না", "বাতিল", "থামো"
+        )
+        if (allowKeywords.any { lower.contains(it) }) {
+            KoraLog.warn("live", "Resolved voice approval: ALLOWED (matched from '$lower')")
+            com.example.kora.overlay.AgentHudOverlay.resolveVoiceApproval(true)
+        } else if (denyKeywords.any { lower.contains(it) }) {
+            KoraLog.warn("live", "Resolved voice approval: DENIED (matched from '$lower')")
+            com.example.kora.overlay.AgentHudOverlay.resolveVoiceApproval(false)
+        }
+    }
     private var client: GeminiLiveClient? = null
     private var audio: VoiceAudioEngine? = null
     private var toolQueue: Channel<suspend () -> Unit>? = null
@@ -261,6 +296,7 @@ object VoiceCallSession {
                 _userSpeakingTick.value = System.currentTimeMillis()
                 flushBuffer(agentBuf, "agent")
                 userBuf.append(ev.text)
+                checkVoiceApprovalFromUtterance(userBuf.toString())
             }
             is LiveServerEvent.AgentTranscript -> {
                 val now = android.os.SystemClock.uptimeMillis()
@@ -303,6 +339,8 @@ object VoiceCallSession {
                 _statusText.value = "Listening..."
             }
             LiveServerEvent.TurnComplete -> {
+                val spokenDecision = userBuf.toString().trim()
+                checkVoiceApprovalFromUtterance(spokenDecision)
                 flushBuffer(userBuf, "user")
                 val finishedAgent = agentBuf.toString().trim().replace(Regex("\\s+"), " ")
                 if (!suppressDupAudio && finishedAgent.isNotEmpty()) {
@@ -387,7 +425,11 @@ object VoiceCallSession {
                         _statusText.value = "Running ${call.name}..."
                         addTranscript("tool", "${call.name}(${call.args})")
                         val outcome = try {
-                            KoraToolRegistry.execute(call.name, call.args)
+                            KoraToolRegistry.execute(
+                                call.name,
+                                call.args,
+                                call.args.boolArg("user_authorized") == true,
+                            )
                         } finally {
                             activeTools = (activeTools - 1).coerceAtLeast(0)
                             // Allow Gemini Live to speak the real result after a tool finishes even if it said "working on it" earlier.

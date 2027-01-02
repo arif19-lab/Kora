@@ -199,6 +199,8 @@ class ToolRuntime {
 
     private fun cleanExpectedLabel(raw: String): String =
         raw.trim()
+            .replace(Regex("(?i)(you are now using a picker\\..*|swipe up or down to choose a value\\.?$)"), "")
+            .replace(Regex("(?i)(\\d{1,2})(hour|minute|second)\\b"), "$1")
             .replace(Regex("^[a-zA-Z]+:\\s*"), "")
             .replace(Regex("\\s*\\[[^\\]]*\\]$"), "")
             .trim()
@@ -219,7 +221,7 @@ class ToolRuntime {
         val num = if (isExplicitIndex) target.trim().removePrefix("#").toIntOrNull() else null
         if (num != null) {
             val byIdx = snap.elements.firstOrNull { it.index == num }
-            if (byIdx != null && (cleanExpected.isEmpty() || byIdx.label.contains(cleanExpected, ignoreCase = true))) {
+            if (byIdx != null && (cleanExpected.isEmpty() || normalizeLabel(cleanExpectedLabel(byIdx.label)).contains(normalizeLabel(cleanExpected)))) {
                 return ElementTargetResolution(element = byIdx)
             }
             // A stale explicit index can recover only through one unique expected label.
@@ -234,7 +236,7 @@ class ToolRuntime {
         val bareIndex = cleanTarget.toIntOrNull()
         if (bareIndex != null && cleanExpected.isNotEmpty()) {
             val indexed = snap.elements.firstOrNull { it.index == bareIndex }
-            if (indexed != null && indexed.label.contains(cleanExpected, ignoreCase = true)) {
+            if (indexed != null && normalizeLabel(cleanExpectedLabel(indexed.label)).contains(normalizeLabel(cleanExpected))) {
                 return ElementTargetResolution(element = indexed)
             }
         }
@@ -254,7 +256,7 @@ class ToolRuntime {
             { normalizedLabel -> variants.any { normalizedLabel.contains(it) } },
         )
         for (matches in tiers) {
-            val candidates = elements.filter { matches(normalizeLabel(it.label)) }
+            val candidates = elements.filter { matches(normalizeLabel(cleanExpectedLabel(it.label))) }
             when (candidates.size) {
                 0 -> Unit
                 1 -> return ElementTargetResolution(element = candidates.single())
@@ -268,7 +270,12 @@ class ToolRuntime {
      * Resolves a label with exact -> prefix -> substring tiers, symbol synonyms (+/Add, =/Equals),
      * and a preference for real clickable controls over editable field text.
      */
-    fun findByLabel(elements: List<ScreenElement>, query: String, excludeEditable: Boolean = false): ScreenElement? {
+    fun findByLabel(
+        elements: List<ScreenElement>,
+        query: String,
+        excludeEditable: Boolean = false,
+        allowSubstring: Boolean = true,
+    ): ScreenElement? {
         val q = normalizeLabel(query)
         if (q.isEmpty()) return null
         val pool = if (excludeEditable) elements.filter { !it.editable } else elements
@@ -296,6 +303,7 @@ class ToolRuntime {
             val dotVariants = labelVariants(normalizeLabel(beforeDot))
             pick { it in dotVariants }?.let { return it }
         }
+        if (!allowSubstring) return null
         // Contains match tier (excluding editable fields so short words like "Alarm" do not accidentally match "Alarm name" input)
         val nonEditablePool = validPool.filter { !it.editable }
         fun pickNonEditable(match: (String) -> Boolean): ScreenElement? {

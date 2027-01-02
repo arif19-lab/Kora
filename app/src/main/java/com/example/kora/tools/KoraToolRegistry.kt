@@ -14,13 +14,17 @@ data class ToolOutcome(
     val imageBase64Jpeg: String? = null,
 )
 
-/** Single source of truth for Kora's 13 fast Android direct tools. */
+/** Single source of truth for Kora's Android and task-control tools. */
 object KoraToolRegistry {
     private val runtime = ToolRuntime()
     private val actionApprovalMutex = Mutex()
 
     suspend fun requestRiskApproval(action: String): Boolean = actionApprovalMutex.withLock {
-        com.example.kora.overlay.AgentHudOverlay.requestApproval(com.example.kora.KoraApp.instance, action)
+        if (com.example.kora.live.VoiceCallSession.isCallActive()) {
+            com.example.kora.overlay.AgentHudOverlay.requestVoiceApproval(action)
+        } else {
+            com.example.kora.overlay.AgentHudOverlay.requestApproval(com.example.kora.KoraApp.instance, action)
+        }
     }
 
     private val endCallSpec = ToolSpec(
@@ -56,9 +60,13 @@ object KoraToolRegistry {
     )
 
     private val allSpecs: List<ToolSpec> =
-        ScreenTools.specs + SystemTools.specs + ShizukuSystemTools.specs + PlanTools.specs +
-            LockTaskTools.specs + TaskExecutor.specs + AgentTaskBridge.specs +
+        ScreenTools.specs + SystemTools.specs + ShizukuSystemTools.specs + InteractionTools.specs +
+            PlanTools.specs + LockTaskTools.specs + TaskExecutor.specs + AgentTaskBridge.specs +
             listOf(endCallSpec, openCallModeSpec, visualScanSpec, stopScanSpec, hudControlSpec)
+
+    init {
+        require(allSpecs.map { it.name }.toSet().size == allSpecs.size) { "Duplicate Kora MCP tool name" }
+    }
 
     val toolNames: Set<String> = allSpecs.map { it.name }.toSet()
 
@@ -195,7 +203,9 @@ object KoraToolRegistry {
             android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
         val timeoutSec = android.provider.Settings.System.getInt(cr, android.provider.Settings.System.SCREEN_OFF_TIMEOUT, -1) / 1000
         val loc = runCatching {
-            ctx.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                ctx.getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled
+            } else true
         }.getOrNull()
         val am = ctx.getSystemService(android.media.AudioManager::class.java)
         val ringer = when (am?.ringerMode) {
@@ -324,12 +334,30 @@ object KoraToolRegistry {
         }
     }.getOrDefault("unavailable")
 
-    suspend fun execute(name: String, args: JsonObject): ToolOutcome {
+    suspend fun execute(
+        name: String,
+        args: JsonObject,
+        userAuthorizedOrdinaryDeletion: Boolean = false,
+    ): ToolOutcome {
         val started = System.currentTimeMillis()
         val service = KoraAccessibilityService.instance
         val liveScreen = service?.let { runCatching { runtime.capture(it) }.getOrNull() }
-        val risk = ActionRiskPolicy.approvalReason(name, args, liveScreen)
+        val risk = ActionRiskPolicy.approvalReason(name, args, liveScreen, userAuthorizedOrdinaryDeletion)
         val approved = risk == null || requestRiskApproval(risk)
+
+        // Once user approves via KoraToolRegistry approval prompt, auto-set confirmed=true so shizuku_shell & tools execute immediately!
+        val execArgs = if (approved && !args.boolArg("confirmed")) {
+            buildJsonObject {
+                args.forEach { (k, v) -> put(k, v) }
+                put("confirmed", true)
+            }
+        } else {
+            args
+        }
+
+        val unsafeConfirmedShell = name == "shizuku_shell" && execArgs.boolArg("confirmed") &&
+            Regex("\\b(uninstall|clear|disable-user|reset|erase|wipe|reboot|shutdown|locksettings|recovery|rm|mv|su)\\b", RegexOption.IGNORE_CASE)
+                .containsMatchIn(execArgs.strArg("command"))
         val outcome = if (!approved) {
             ToolOutcome(
                 buildJsonObject {
@@ -340,8 +368,16 @@ object KoraToolRegistry {
                     put("note", "The user did not approve this action. Do not retry it or treat it as completed.")
                 },
             )
+        } else if (unsafeConfirmedShell) {
+            ToolOutcome(
+                buildJsonObject {
+                    put("ok", false)
+                    put("error", "This shell command is blocked by Kora's device-safety policy.")
+                    put("command", execArgs.strArg("command"))
+                },
+            )
         } else if (name.startsWith("mcp__")) {
-            ToolOutcome(com.example.kora.mcp.McpClientManager.callMcpTool(name, args))
+            ToolOutcome(com.example.kora.mcp.McpClientManager.callMcpTool(name, execArgs))
         } else when (name) {
             "end_call" -> ToolOutcome(
                 buildJsonObject {
@@ -360,7 +396,7 @@ object KoraToolRegistry {
                 )
             }
             "visual_scan" -> {
-                val sec = ((args["seconds"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 45).coerceIn(1, 120)
+                val sec = ((execArgs["seconds"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 45).coerceIn(1, 120)
                 com.example.kora.overlay.KoraOverlayFx.showScan(sec * 1_000L)
                 ToolOutcome(
                     buildJsonObject {
@@ -378,13 +414,13 @@ object KoraToolRegistry {
                     },
                 )
             }
-            "plan_task" -> ToolOutcome(PlanTools.planTask(args))
-            "update_step" -> ToolOutcome(PlanTools.updateStep(args))
+            "plan_task" -> ToolOutcome(PlanTools.planTask(execArgs))
+            "update_step" -> ToolOutcome(PlanTools.updateStep(execArgs))
             "device_lock_state" -> ToolOutcome(LockTaskTools.deviceLockState())
             "unlock_device" -> {
                 com.example.kora.overlay.AgentHudOverlay.resetCancel()
                 com.example.kora.overlay.AgentHudOverlay.show(com.example.kora.KoraApp.instance, "Unlocking device...")
-                val res = LockTaskTools.unlockDevice(args)
+                val res = LockTaskTools.unlockDevice(execArgs)
                 com.example.kora.overlay.AgentHudOverlay.complete(
                     com.example.kora.KoraApp.instance,
                     if (res["ok"]?.toString() == "true") "Device unlocked" else "Unlock failed",
@@ -393,13 +429,13 @@ object KoraToolRegistry {
             }
             "lock_device" -> ToolOutcome(LockTaskTools.lockDevice())
             "finish_task" -> {
-                val res = LockTaskTools.finishTask(args)
+                val res = LockTaskTools.finishTask(execArgs)
                 com.example.kora.overlay.AgentHudOverlay.complete(com.example.kora.KoraApp.instance, "Task done")
                 ToolOutcome(res)
             }
             "agent_hud" -> {
-                val action = args.strArg("action").lowercase()
-                val msg = args.strArg("message").ifEmpty { "Working..." }
+                val action = execArgs.strArg("action").lowercase()
+                val msg = execArgs.strArg("message").ifEmpty { "Working..." }
                 val ctx = com.example.kora.KoraApp.instance
                 when (action) {
                     "show" -> com.example.kora.overlay.AgentHudOverlay.show(ctx, msg)
@@ -414,14 +450,18 @@ object KoraToolRegistry {
                     },
                 )
             }
-            "device_control" -> ToolOutcome(ShizukuSystemTools.deviceControl(com.example.kora.KoraApp.instance, args))
-            "read_notifications" -> ToolOutcome(ShizukuSystemTools.readNotifications(args))
+            "device_control" -> ToolOutcome(ShizukuSystemTools.deviceControl(com.example.kora.KoraApp.instance, execArgs))
+            "read_notifications" -> ToolOutcome(ShizukuSystemTools.readNotifications(execArgs))
             "device_status" -> ToolOutcome(ShizukuSystemTools.deviceStatus())
-            "app_details" -> ToolOutcome(ShizukuSystemTools.appDetails(com.example.kora.KoraApp.instance, args))
-            "shizuku_shell" -> ToolOutcome(ShizukuSystemTools.runSafeShell(args))
-            "task_status" -> ToolOutcome(AgentTaskBridge.status(args))
-            "cancel_task" -> ToolOutcome(AgentTaskBridge.cancel(args))
-            "read_task_result" -> ToolOutcome(AgentTaskBridge.readResult(args))
+            "app_details" -> ToolOutcome(ShizukuSystemTools.appDetails(com.example.kora.KoraApp.instance, execArgs))
+            "shizuku_shell" -> ToolOutcome(ShizukuSystemTools.runSafeShell(execArgs))
+            "clipboard" -> ToolOutcome(InteractionTools.clipboard(com.example.kora.KoraApp.instance, execArgs))
+            "press_key" -> ToolOutcome(InteractionTools.pressKey(service, execArgs))
+            "notification_action" -> ToolOutcome(InteractionTools.notificationAction(com.example.kora.KoraApp.instance, execArgs))
+            "task_status" -> ToolOutcome(AgentTaskBridge.status(execArgs))
+            "cancel_task" -> ToolOutcome(AgentTaskBridge.cancel(execArgs))
+            "read_task_result" -> ToolOutcome(AgentTaskBridge.readResult(execArgs))
+            "get_execution_history" -> ToolOutcome(AgentTaskBridge.history(execArgs))
             else -> {
                 if (service == null) {
                     ToolOutcome(
@@ -434,13 +474,14 @@ object KoraToolRegistry {
                 } else {
                     when (name) {
                         "screen_look", "screen_visual", "press", "tap_visual", "tap_at",
-                        "press_sequence", "type_text", "press_type_submit", "scroll", "swipe", "open_app" ->
+                        "press_sequence", "type_text", "press_type_submit", "scroll", "swipe", "pinch", "open_app", "open_deep_link" ->
                             com.example.kora.overlay.KoraOrbOverlay.setIslandMode(true)
                     }
                     // Auto-show the live Agent HUD pill on every active UI/app action.
                     run {
                         val hudLabel = when (name) {
                             "open_app" -> "Opening ${args.strArg("name").ifEmpty { "app" }}..."
+                            "open_deep_link" -> "Opening link..."
                             "close_app" -> "Closing ${args.strArg("name").ifEmpty { "app" }}..."
                             "press" -> "Tapping ${args.strArg("expected_label").ifEmpty { args.strArg("number") }}..."
                             "tap_visual", "tap_at" -> "Tapping screen..."
@@ -464,21 +505,23 @@ object KoraToolRegistry {
                             val (res, b64) = ScreenTools.captureVisual(service, runtime)
                             ToolOutcome(res, b64)
                         }
-                        "press" -> ToolOutcome(ScreenTools.press(service, runtime, args))
-                        "tap_visual" -> ToolOutcome(ScreenTools.tapVisual(service, runtime, args))
-                        "tap_at" -> ToolOutcome(ScreenTools.tapAt(service, runtime, args))
-                        "press_sequence" -> ToolOutcome(ScreenTools.pressSequence(service, runtime, args))
-                        "type_text" -> ToolOutcome(ScreenTools.typeText(service, runtime, args))
-                        "press_type_submit" -> ToolOutcome(ScreenTools.pressTypeSubmit(service, runtime, args))
-                        "find" -> ToolOutcome(ScreenTools.find(service, runtime, args))
-                        "scroll" -> ToolOutcome(ScreenTools.scroll(service, runtime, args))
-                        "swipe" -> ToolOutcome(ScreenTools.swipe(service, runtime, args))
-                        "wait_for_element" -> ToolOutcome(ScreenTools.waitForElement(service, runtime, args))
-                        "execute_goal" -> ToolOutcome(TaskExecutor.runGoal(service, runtime, args))
-                        "dispatch_task" -> ToolOutcome(AgentTaskBridge.dispatch(service, runtime, args))
+                        "press" -> ToolOutcome(ScreenTools.press(service, runtime, execArgs))
+                        "tap_visual" -> ToolOutcome(ScreenTools.tapVisual(service, runtime, execArgs))
+                        "tap_at" -> ToolOutcome(ScreenTools.tapAt(service, runtime, execArgs))
+                        "press_sequence" -> ToolOutcome(ScreenTools.pressSequence(service, runtime, execArgs))
+                        "type_text" -> ToolOutcome(ScreenTools.typeText(service, runtime, execArgs))
+                        "press_type_submit" -> ToolOutcome(ScreenTools.pressTypeSubmit(service, runtime, execArgs))
+                        "find" -> ToolOutcome(ScreenTools.find(service, runtime, execArgs))
+                        "scroll" -> ToolOutcome(ScreenTools.scroll(service, runtime, execArgs))
+                        "swipe" -> ToolOutcome(ScreenTools.swipe(service, runtime, execArgs))
+                        "pinch" -> ToolOutcome(ScreenTools.pinch(service, runtime, execArgs))
+                        "wait_for_element" -> ToolOutcome(ScreenTools.waitForElement(service, runtime, execArgs))
+                        "execute_goal" -> ToolOutcome(TaskExecutor.runGoal(service, runtime, execArgs))
+                        "dispatch_task" -> ToolOutcome(AgentTaskBridge.dispatch(service, runtime, execArgs))
+                        "resume_task" -> ToolOutcome(AgentTaskBridge.resume(service, runtime, execArgs))
                         "system_action" -> {
-                            val res = SystemTools.systemAction(service, runtime, args)
-                            val act = (args["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                            val res = SystemTools.systemAction(service, runtime, execArgs)
+                            val act = (execArgs["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content
                             if (act.equals("home", ignoreCase = true)) {
                                 com.example.kora.overlay.KoraOrbOverlay.setIslandMode(false)
                             }
@@ -502,6 +545,7 @@ object KoraToolRegistry {
                             com.example.kora.overlay.KoraOrbOverlay.setIslandMode(false)
                             ToolOutcome(res, b64)
                         }
+                        "open_deep_link" -> ToolOutcome(SystemTools.openDeepLink(service, runtime, args))
                         else -> ToolOutcome(buildJsonObject { put("ok", false); put("error", "Unknown tool: $name") })
                     }
                 }

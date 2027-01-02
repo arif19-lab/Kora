@@ -116,6 +116,47 @@ object AgentHudOverlay {
         }
     }
 
+    fun isApprovalPending(): Boolean = approval?.isActive == true
+
+    suspend fun requestVoiceApproval(action: String, timeoutMs: Long = 60_000L): Boolean {
+        val ctx = com.example.kora.live.VoiceCallSession.approvalContext() ?: com.example.kora.KoraApp.instance
+        val answer = CompletableDeferred<Boolean>()
+        mainHandler.post {
+            if (approval?.isActive == true) {
+                answer.complete(false)
+                return@post
+            }
+            ensureAttached(ctx)
+            approval = answer
+            cancelPendingHide()
+            statusText?.text = compactMessage("Allow: $action?")
+            dotView?.setTextColor(Color.parseColor("#FBBF24"))
+            stopButtonView?.visibility = android.view.View.VISIBLE
+            allowButtonView?.visibility = android.view.View.VISIBLE
+            denyButtonView?.visibility = android.view.View.VISIBLE
+            hudView?.visibility = android.view.View.VISIBLE
+
+            val spoken = action
+            com.example.kora.live.VoiceCallSession.speakApprovalPrompt(spoken)
+            com.example.kora.core.KoraLog.warn("approval", "Voice & Visual approval requested: $action")
+        }
+        return try {
+            withTimeoutOrNull(timeoutMs) { answer.await() } == true
+        } finally {
+            mainHandler.post {
+                if (approval === answer) approval = null
+                allowButtonView?.visibility = android.view.View.GONE
+                denyButtonView?.visibility = android.view.View.GONE
+                if (hudView != null) scheduleHide(1_800L)
+            }
+        }
+    }
+
+    fun resolveVoiceApproval(allowed: Boolean): Boolean {
+        val pending = approval ?: return false
+        return pending.complete(allowed)
+    }
+
     fun hide() {
         mainHandler.post {
             cancelPendingHide()

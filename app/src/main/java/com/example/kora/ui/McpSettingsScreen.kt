@@ -867,7 +867,7 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                             color = c.ink,
                         )
                         Text(
-                            text = "${srv.requestCount} requests · ${if (srv.localOnly) "USB / localhost" else "LAN Wi-Fi"}",
+                            text = "${srv.requestCount} requests · ${if (srv.localOnly) "USB / localhost" else "LAN / Tailscale"}",
                             fontSize = 11.5.sp,
                             color = c.ink3,
                         )
@@ -945,6 +945,69 @@ fun McpSettingsScreen(onBack: () -> Unit) {
                             border = BorderStroke(1.dp, c.hair),
                         ) {
                             Text("Copy URL", fontSize = 12.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                // Permanent setup guide (Tailscale) so the URL never changes after restarts / Wi-Fi switches.
+                val tailscaleIp = remember(srv.running, srv.localOnly, srv.port) { KoraMcpServer.tailscaleIpAddress() }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardBg)
+                        .border(1.dp, if (tailscaleIp != null) okColor.copy(alpha = 0.35f) else c.hair, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Permanent setup guide",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.ink,
+                        )
+                        Text(
+                            text = if (tailscaleIp != null) "Tailscale active" else "One-time setup",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (tailscaleIp != null) okColor else c.ink3,
+                        )
+                    }
+                    listOf(
+                        "1. Install Tailscale on phone and PC, sign in with the same account, and turn Connect ON.",
+                        "2. Keep mode on Network (Wi-Fi) and do not rotate the Bearer token after pairing.",
+                        "3. Set battery optimization to Unrestricted for both Tailscale and Kora.",
+                        "4. Paste the MCP JSON into Claude, Cursor, or Antigravity config and reload MCP servers.",
+                    ).forEach { step ->
+                        Text(step, fontSize = 11.5.sp, color = c.ink2, lineHeight = 16.sp)
+                    }
+                    if (tailscaleIp != null && !srv.localOnly) {
+                        val tsUrl = KoraMcpServer.endpointUrl(tailscaleIp)
+                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pillBg).padding(10.dp)) {
+                            Text(tsUrl, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = okColor)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { copyText("Tailscale MCP JSON", KoraMcpServer.configSnippet(tailscaleIp)) },
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
+                            ) {
+                                Text("Copy Tailscale JSON", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { copyText("Tailscale URL", tsUrl) },
+                                modifier = Modifier.height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, c.hair),
+                            ) {
+                                Text("Copy URL", fontSize = 12.sp, color = c.ink, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

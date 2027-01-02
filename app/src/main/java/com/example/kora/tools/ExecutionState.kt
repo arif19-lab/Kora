@@ -8,6 +8,7 @@ enum class ExecutionState {
     EXECUTING,
     WAITING,
     VERIFYING,
+    CANCELLING,
     VERIFIED,
     FAILED,
     UNVERIFIED,
@@ -30,12 +31,13 @@ internal class ExecutionStateTracker(
 
     companion object {
         private val allowed = mapOf(
-            ExecutionState.PENDING to setOf(ExecutionState.OBSERVING, ExecutionState.FAILED, ExecutionState.CANCELLED),
-            ExecutionState.OBSERVING to setOf(ExecutionState.PLANNING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLED),
-            ExecutionState.PLANNING to setOf(ExecutionState.PLANNING, ExecutionState.EXECUTING, ExecutionState.VERIFYING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLED),
-            ExecutionState.EXECUTING to setOf(ExecutionState.WAITING, ExecutionState.FAILED, ExecutionState.CANCELLED),
-            ExecutionState.WAITING to setOf(ExecutionState.OBSERVING, ExecutionState.VERIFYING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLED),
-            ExecutionState.VERIFYING to setOf(ExecutionState.VERIFIED, ExecutionState.PLANNING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLED),
+            ExecutionState.PENDING to setOf(ExecutionState.OBSERVING, ExecutionState.FAILED, ExecutionState.CANCELLING, ExecutionState.CANCELLED),
+            ExecutionState.OBSERVING to setOf(ExecutionState.PLANNING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLING, ExecutionState.CANCELLED),
+            ExecutionState.PLANNING to setOf(ExecutionState.PLANNING, ExecutionState.EXECUTING, ExecutionState.VERIFYING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLING, ExecutionState.CANCELLED),
+            ExecutionState.EXECUTING to setOf(ExecutionState.WAITING, ExecutionState.FAILED, ExecutionState.CANCELLING, ExecutionState.CANCELLED),
+            ExecutionState.WAITING to setOf(ExecutionState.OBSERVING, ExecutionState.VERIFYING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLING, ExecutionState.CANCELLED),
+            ExecutionState.VERIFYING to setOf(ExecutionState.VERIFIED, ExecutionState.PLANNING, ExecutionState.UNVERIFIED, ExecutionState.FAILED, ExecutionState.CANCELLING, ExecutionState.CANCELLED),
+            ExecutionState.CANCELLING to setOf(ExecutionState.CANCELLED),
         )
     }
 }

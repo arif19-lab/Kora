@@ -28,8 +28,16 @@ object PlanTools {
     )
 
     fun planTask(args: JsonObject): JsonObject {
-        currentGoal = args.strArg("goal")
-        steps = args.strListArg("steps").map { it to "pending" }.toMutableList()
+        val goal = args.strArg("goal").trim()
+        val requestedSteps = args.strListArg("steps").map(String::trim).filter(String::isNotEmpty)
+        if (goal.isEmpty() || requestedSteps.isEmpty()) {
+            return buildJsonObject {
+                put("ok", false)
+                put("error", if (goal.isEmpty()) "Missing goal" else "Pass at least one non-empty step")
+            }
+        }
+        currentGoal = goal
+        steps = requestedSteps.map { it to "pending" }.toMutableList()
         return buildJsonObject {
             put("ok", true)
             put("goal", currentGoal)
@@ -40,6 +48,9 @@ object PlanTools {
     fun updateStep(args: JsonObject): JsonObject {
         val idx = (args.intArg("index") ?: 0) - 1
         val status = args.strArg("status")
+        if (status !in setOf("pending", "doing", "done", "failed")) {
+            return buildJsonObject { put("ok", false); put("error", "Invalid step status") }
+        }
         if (idx !in steps.indices) {
             return buildJsonObject {
                 put("ok", false)

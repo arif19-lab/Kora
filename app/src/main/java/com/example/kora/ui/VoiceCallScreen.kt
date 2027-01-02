@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -243,11 +244,6 @@ fun VoiceCallScreen(
             startedAt = 0L
             elapsedSec = 0L
         }
-        if (callState == CallState.Live || callState == CallState.Connecting) {
-            com.example.kora.overlay.KoraOrbOverlay.show(callCtx)
-            delay(80L)
-            com.example.kora.overlay.KoraOrbOverlay.setIslandMode(true)
-        }
     }
     LaunchedEffect(startedAt) {
         if (startedAt == 0L) return@LaunchedEffect
@@ -350,7 +346,7 @@ fun VoiceCallScreen(
     }
 
     val auraTransition = rememberInfiniteTransition(label = "aura3d")
-    var ringDeg by remember { mutableStateOf(0f) }
+    val ringDegState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var ringSpeakingNow by remember { mutableStateOf(false) }
     val ringAlpha by animateFloatAsState(
         targetValue = if (active && ringSpeakingNow) 1f else 0f,
@@ -377,8 +373,28 @@ fun VoiceCallScreen(
                 val isSpinning = nowMs <= holdSpinUntilMs
                 if (ringSpeakingNow != isSpinning) ringSpeakingNow = isSpinning
                 if (isSpinning) {
-                    ringDeg = (ringDeg + dtSec * 68f) % 360f
+                    ringDegState.floatValue = (ringDegState.floatValue + dtSec * 68f) % 360f
                 }
+            }
+        }
+    }
+
+    var islandTimeSec by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var islandEnergy by remember { androidx.compose.runtime.mutableFloatStateOf(0.08f) }
+
+    LaunchedEffect(active, speaking) {
+        var lastNs = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { ns ->
+                if (lastNs == 0L) lastNs = ns
+                val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNs = ns
+                islandTimeSec += dt
+                val userLvl = com.example.kora.live.VoiceCallSession.userAudioLevel
+                val agentLvl = com.example.kora.live.VoiceCallSession.agentAudioLevel
+                val liveLvl = maxOf(userLvl, agentLvl)
+                val targetE = if (speaking || userLvl > 0.08f) (0.14f + liveLvl * 0.92f).coerceIn(0f, 1f) else 0.08f
+                islandEnergy += (targetE - islandEnergy) * (dt * 12f).coerceIn(0f, 1f)
             }
         }
     }
@@ -428,6 +444,28 @@ fun VoiceCallScreen(
             )
         }
 
+        // EXACT ORIGINAL DYNAMIC ISLAND PILL (Positioned at top = 4.dp from absolute top edge, 100% matching KoraOrbOverlay!)
+        AndroidView(
+            factory = { ctx ->
+                com.example.kora.overlay.KoraOrbOverlay.IslandPillView(ctx)
+            },
+            update = { view ->
+                view.updateState(
+                    timeSec = islandTimeSec,
+                    smoothEnergy = islandEnergy,
+                    dropProg = 1.0f,
+                    islandProg = 1.0f,
+                    dragOffsetX = 0f,
+                    dragOffsetY = 0f,
+                    tightWindow = true,
+                )
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 4.dp)
+                .size(width = 116.dp, height = 40.dp),
+        )
+
         // Foreground layout: header | weight(1f) clear stage or non-clipping transcript+logs | composer | 2x3 glass controls
         Column(
             modifier = Modifier
@@ -435,25 +473,37 @@ fun VoiceCallScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // Top bar matching WhatsApp call layout: [Collapse]  [Kora + Timer]  [3-dot Menu]
+            // Top bar: Header Buttons + Title & Timer
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
-                // Top-left: Liquid Glass minimize/collapse with spring drag physics
+                // Top-Left: Liquid Glass minimize/collapse button
                 LiquidGlassTopButton(
                     backdrop = backdrop,
                     icon = CollapseMinimizeIcon,
                     contentDescription = "Back to home",
-                    baseSize = 54.dp,
-                    iconSize = 26.dp,
+                    baseSize = 48.dp,
+                    iconSize = 24.dp,
                     modifier = Modifier.align(Alignment.CenterStart),
                     onClick = onCollapse,
                 )
 
-                // Center: stylized Kora title + live call timer/status
+                // Top-Right: Liquid Glass 3-dot menu button
+                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                    LiquidGlassTopButton(
+                        backdrop = backdrop,
+                        icon = KoraIcons.More,
+                        contentDescription = "More options",
+                        baseSize = 48.dp,
+                        iconSize = 23.dp,
+                        onClick = { showCallMenu = true },
+                    )
+                }
+
+                // Center: Kora Title & Live Call Timer/Status (Cleanly positioned in original header position)
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -496,20 +546,6 @@ fun VoiceCallScreen(
                             maxLines = 1,
                         )
                     }
-                }
-
-                // Top-right: Liquid Glass 3-dot menu with spring drag physics
-                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                    LiquidGlassTopButton(
-                        backdrop = backdrop,
-                        icon = KoraIcons.More,
-                        contentDescription = "More options",
-                        baseSize = 54.dp,
-                        iconSize = 25.dp,
-                        onClick = { showCallMenu = true },
-                    )
-                    // Inline Liquid Glass menu panel rendered inside the same window so drawBackdrop refracts the real wallpaper!
-                    // (Rendered below the top bar in the outer Box.)
                 }
             }
 
@@ -577,7 +613,7 @@ fun VoiceCallScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    rotationZ = ringDeg
+                                    rotationZ = ringDegState.floatValue
                                     alpha = ringAlpha
                                 }
                                 .clip(CircleShape)

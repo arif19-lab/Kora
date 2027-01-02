@@ -289,6 +289,12 @@ class MacroAndLockToolsTest {
         val failed = ExecutionStateTracker(ExecutionState.PLANNING)
         assertTrue(failed.move(ExecutionState.FAILED))
         assertFalse(failed.move(ExecutionState.VERIFIED))
+
+        val cancelling = ExecutionStateTracker(ExecutionState.PLANNING)
+        assertTrue(cancelling.move(ExecutionState.CANCELLING))
+        assertFalse(cancelling.move(ExecutionState.PLANNING))
+        assertFalse(cancelling.move(ExecutionState.VERIFIED))
+        assertTrue(cancelling.move(ExecutionState.CANCELLED))
     }
 
     @Test
@@ -307,14 +313,73 @@ class MacroAndLockToolsTest {
             2400,
         )
         assertTrue(ActionRiskPolicy.approvalReason("press", send, sendButton) != null)
-        assertTrue(ActionRiskPolicy.approvalReason("type_text", kotlinx.serialization.json.buildJsonObject {
+        assertEquals(null, ActionRiskPolicy.approvalReason("press", kotlinx.serialization.json.buildJsonObject {
+            put("number", "Clear")
+        }, sendButton))
+        assertEquals("Review message before sending", ActionRiskPolicy.approvalReason("type_text", kotlinx.serialization.json.buildJsonObject {
             put("text", "Hello")
             put("submit", true)
-        }, sendButton.copy(elements = sendButton.elements + sendButton.elements.first().copy(index = 2, label = "Message", editable = true))) != null)
+        }, sendButton.copy(elements = sendButton.elements + sendButton.elements.first().copy(index = 2, label = "Message", editable = true))))
         assertEquals(null, ActionRiskPolicy.approvalReason("press", kotlinx.serialization.json.buildJsonObject {
             put("number", "Settings")
             put("confirmed", true)
         }, sendButton))
+        assertEquals(null, ActionRiskPolicy.approvalReason("press_type_submit", kotlinx.serialization.json.buildJsonObject {
+            put("target", "#20")
+            put("text", "battery")
+            put("submit", true)
+        }, sendButton.copy(packageName = "com.android.settings", elements = sendButton.elements.map { it.copy(label = "Search") })))
+        assertTrue(ActionRiskPolicy.approvalReason("type_text", kotlinx.serialization.json.buildJsonObject {
+            put("text", "Hello")
+        }, sendButton.copy(elements = sendButton.elements.map { it.copy(label = "Message", editable = true, clickable = false) })) == null)
+    }
+
+    @Test
+    fun explicitlyRequestedOrdinaryDeleteSkipsRedundantApprovalButCriticalDataDoesNot() {
+        val alarmScreen = com.example.kora.accessibility.ScreenSnapshot(
+            "com.coloros.alarmclock",
+            listOf(
+                com.example.kora.accessibility.ScreenElement(
+                    index = 5, label = "3:22 · AM · Ring once", role = "", bounds = android.graphics.Rect(0, 0, 100, 80),
+                    clickable = true, editable = false, scrollable = false, checked = null, resourceId = "", positionTag = "",
+                ),
+                com.example.kora.accessibility.ScreenElement(
+                    index = 9, label = "Delete", role = "button", bounds = android.graphics.Rect(0, 200, 100, 280),
+                    clickable = true, editable = false, scrollable = false, checked = null, resourceId = "", positionTag = "bottom-center",
+                ),
+            ),
+            1080,
+            2400,
+        )
+        val deleteArgs = kotlinx.serialization.json.buildJsonObject {
+            put("number", "Delete")
+            put("expected_label", "Delete")
+        }
+
+        assertEquals(
+            null,
+            ActionRiskPolicy.approvalReason("press", deleteArgs, alarmScreen, userAuthorizedOrdinaryDeletion = true),
+        )
+        assertTrue(ActionRiskPolicy.approvalReason("press", deleteArgs, alarmScreen) != null)
+        assertTrue(
+            ActionRiskPolicy.approvalReason("press", deleteArgs, alarmScreen, userAuthorizedOrdinaryDeletion = false) != null,
+        )
+
+        val photosScreen = alarmScreen.copy(
+            packageName = "com.google.android.apps.photos",
+            elements = alarmScreen.elements.map {
+                if (it.label == "Delete") it else it.copy(label = "Selected photo")
+            },
+        )
+        assertTrue(
+            ActionRiskPolicy.approvalReason("press", deleteArgs, photosScreen, userAuthorizedOrdinaryDeletion = true) != null,
+        )
+
+        val allowArgs = kotlinx.serialization.json.buildJsonObject {
+            put("number", "While using the app")
+            put("expected_label", "While using the app")
+        }
+        assertEquals(null, ActionRiskPolicy.approvalReason("press", allowArgs, alarmScreen))
     }
 
     @Test

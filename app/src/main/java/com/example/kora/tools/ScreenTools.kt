@@ -11,6 +11,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 object ScreenTools {
+    private val observationSeq = java.util.concurrent.atomic.AtomicLong(0)
+
+    private fun nextObservationId(): String =
+        "obs_${System.currentTimeMillis().toString(36)}_${observationSeq.incrementAndGet()}"
+
     val specs: List<ToolSpec> = listOf(
         ToolSpec(
             name = "screen_look",
@@ -58,10 +63,11 @@ object ScreenTools {
         ),
         ToolSpec(
             name = "type_text",
-            description = "Type text into the focused input field (with clipboard paste fallback).",
+            description = "Type text into the focused input field (with clipboard paste fallback). Supports mode='replace' (default), 'append', or 'clear'.",
             params = listOf(
-                ParamSpec("text", "STRING", "Text to type.", required = true),
+                ParamSpec("text", "STRING", "Text to type (optional when mode='clear').", required = false),
                 ParamSpec("submit", "BOOLEAN", "Press enter/search after typing."),
+                ParamSpec("mode", "STRING", "Typing mode: replace (default), append, or clear.", required = false, enumValues = listOf("replace", "append", "clear")),
             ),
         ),
         ToolSpec(
@@ -75,14 +81,18 @@ object ScreenTools {
         ),
         ToolSpec(
             name = "scroll",
-            description = "Scroll the current screen: up, down, left, right (single swipe), or top / bottom (auto-flings until the real top or bottom edge is reached).",
+            description = "Scroll a current screen or a specific scrollable container. For a known multi-step picker/list movement, pass steps to perform the bounded number of verified swipes in one tool call.",
             params = listOf(
                 ParamSpec("direction", "STRING", "Scroll direction.", required = true, enumValues = listOf("up", "down", "left", "right", "top", "bottom")),
+                ParamSpec("target", "STRING", "Optional fresh scrollable #index or unique label to scroll (for a specific wheel/list)."),
+                ParamSpec("expected_label", "STRING", "Expected visible label when target is a #index."),
+                ParamSpec("steps", "INTEGER", "Optional number of same-direction swipes to perform in this call (1..60); stops early if the screen stops changing."),
+                ParamSpec("until", "STRING", "Optional value or label to stop at on the target wheel/container (e.g. '22', 'PM', 'March'). Lets one call reach a target value safely and stops immediately when matched."),
             ),
         ),
         ToolSpec(
             name = "swipe",
-            description = "Perform a directional swipe or drag-and-drop using normalized 0..1 coordinates.",
+            description = "Perform a directional swipe or drag-and-drop using normalized 0..1 coordinates. Optionally constrain both endpoints to a fresh scrollable container such as one picker wheel.",
             params = listOf(
                 ParamSpec("x1", "STRING", "Start X (0..1).", required = true),
                 ParamSpec("y1", "STRING", "Start Y (0..1).", required = true),
@@ -90,6 +100,17 @@ object ScreenTools {
                 ParamSpec("y2", "STRING", "End Y (0..1).", required = true),
                 ParamSpec("duration_ms", "INTEGER", "Duration in ms (default 300)."),
                 ParamSpec("hold_start_ms", "INTEGER", "Optional long-press hold before dragging (e.g. 350 for drag-and-drop)."),
+                ParamSpec("target", "STRING", "Optional fresh scrollable #index or unique label to constrain swipe bounds."),
+                ParamSpec("expected_label", "STRING", "Expected visible label when target is a #index."),
+            ),
+        ),
+        ToolSpec(
+            name = "pinch",
+            description = "Perform a two-finger pinch gesture centered on normalized screen coordinates. Requires Android accessibility gesture support; dispatch does not prove the app accepted the zoom.",
+            params = listOf(
+                ParamSpec("x", "STRING", "Center X (0..1).", required = true),
+                ParamSpec("y", "STRING", "Center Y (0..1).", required = true),
+                ParamSpec("zoom_in", "BOOLEAN", "True to spread fingers (zoom in); false to pinch inward (zoom out).", required = true),
             ),
         ),
         ToolSpec(
@@ -114,11 +135,29 @@ object ScreenTools {
         KoraOverlayFx.showScan()
         val (snap, source) = observe(service, runtime)
         runtime.recordSuccess()
+        val hasMoreBelow = snap.elements.any { it.scrollable && it.canScrollForward }
+        val hasMoreAbove = snap.elements.any { it.scrollable && it.canScrollBackward }
         return buildJsonObject {
             put("ok", true)
+            put("observation_id", nextObservationId())
+            put("timestamp_ms", System.currentTimeMillis())
+            put("freshness", "live")
             put("app", snap.packageName)
+            put("package", snap.packageName)
+            put("width", snap.width)
+            put("height", snap.height)
             put("source", source)
             put("count", snap.elements.size)
+            put("has_more_below", hasMoreBelow)
+            put("has_more_above", hasMoreAbove)
+            if (hasMoreBelow || hasMoreAbove) {
+                val hint = when {
+                    hasMoreBelow && hasMoreAbove -> "More items exist both above and below. Scroll or call find(label=...) before concluding an option is missing."
+                    hasMoreBelow -> "More items exist below the fold. Scroll down or call find(label=...) before concluding an option is missing."
+                    else -> "More items exist above. Scroll up before concluding an option is missing."
+                }
+                put("scroll_hint", hint)
+            }
             put("screen", snap.formatCompact())
         }
     }
@@ -168,7 +207,13 @@ object ScreenTools {
             runtime.recordSuccess()
             buildJsonObject {
                 put("ok", true)
+                put("observation_id", nextObservationId())
+                put("timestamp_ms", System.currentTimeMillis())
+                put("freshness", "live")
                 put("app", snap.packageName)
+                put("package", snap.packageName)
+                put("width", snap.width)
+                put("height", snap.height)
                 put("count", snap.elements.size)
                 put("screen_signature", snap.signature)
                 put(
@@ -241,7 +286,7 @@ object ScreenTools {
             )
             if (resolvedIdx != null) {
                 val candidate = beforeSnap.elements.firstOrNull { it.index == resolvedIdx }
-                if (candidate != null && (expected.isEmpty() || candidate.label.contains(expected, ignoreCase = true))) {
+                if (candidate != null && (expected.isEmpty() || runtime.normalizeDigits(candidate.label).contains(expected, ignoreCase = true))) {
                     el = candidate
                 }
             }
@@ -483,6 +528,14 @@ object ScreenTools {
         val targets = args.strListArg("targets")
         val expectedLabels = args.strListArg("expected_labels")
         if (targets.isEmpty()) return runtime.incident("invalid_args", "Empty targets list", "Pass at least one target.")
+        val missingExpected = missingExpectedLabels(targets, expectedLabels)
+        if (missingExpected.isNotEmpty()) {
+            return runtime.incident(
+                "missing_expected_labels",
+                "Index target(s) ${missingExpected.joinToString()} require matching expected_labels",
+                "Re-read the current screen and pass expected_labels for every #index target (or use unique visible labels). Indices shift when the screen changes.",
+            )
+        }
         val beforeSnap = runtime.capture(service)
         val startWinChange = service.lastWindowChange
         val tapped = mutableListOf<String>()
@@ -509,6 +562,20 @@ object ScreenTools {
             val expected = expectedLabels.getOrNull(idx)?.trim().orEmpty()
             var resolution = runtime.resolveTarget(snap, t, expected)
             var el = resolution.element
+            if (expected.isBlank() && t.trim().startsWith("#")) {
+                return runtime.incident(
+                    "missing_expected_label",
+                    "Numeric target '$t' is unsafe in a changing sequence without an expected label.",
+                    "Re-read the screen and pass a fresh index with its expected_labels entry, or use an exact unique visible label.",
+                )
+            }
+            if (el != null && !el.clickable) {
+                return runtime.incident(
+                    "target_not_clickable",
+                    "Sequence target '$t' resolved to non-clickable text '${el.label}'.",
+                    "Use the corresponding clickable control from a fresh screen snapshot.",
+                )
+            }
             if (el == null) {
                 // UI may still be animating after the previous tap — wait briefly and re-capture once.
                 delay(180L)
@@ -564,22 +631,52 @@ object ScreenTools {
         }
         runtime.recordSuccess()
         return buildJsonObject {
-            put("ok", true)
-            put("screen_settled", finalSettle.settled)
-            put("postcondition_verified", false)
-            put("tapped_sequence", tapped.joinToString(" -> "))
+                put("ok", true)
+                put("sequence_complete", tapped.size == targets.size)
+                put("screen_settled", finalSettle.settled)
+                put("postcondition_verified", false)
+                put("tapped_sequence", tapped.joinToString(" -> "))
+                put("tapped_count", tapped.size)
+                put("requested_count", targets.size)
             put("screen_changed", changed)
             put("app", afterSnap.packageName)
             put("screen", afterSnap.formatCompact())
         }
     }
 
+    /** Explicit #index targets are only safe when paired with the expected visible label from the same snapshot. */
+    internal fun missingExpectedLabels(targets: List<String>, expectedLabels: List<String>): List<String> =
+        targets.filterIndexed { idx, target ->
+            target.trim().startsWith("#") && expectedLabels.getOrNull(idx).orEmpty().isBlank()
+        }
+
     suspend fun typeText(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
+        val mode = args.strArg("mode").lowercase().ifEmpty { "replace" }
         val text = runtime.normalizeDigits(args.strArg("text"))
         val submit = args.boolArg("submit")
-        if (text.isEmpty()) return runtime.incident("invalid_args", "Empty text", "Provide text to type.")
-        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
-        var ok = service.setTextOnFocused(text)
+        if (mode == "clear") {
+            if (service.isFocusedFieldPassword()) {
+                return runtime.incident("secure_field_blocked", "Refusing to modify a password/secure field", "Ask the user to clear passwords, PINs, and OTPs manually.")
+            }
+            val before = runtime.capture(service)
+            val cleared = service.clearFocusedText()
+            if (!cleared) return runtime.incident("no_input_field", "Could not clear focused field", "Tap the input field first, then retry.")
+            val after = runtime.awaitScreenSettled(service, before.signature).snapshot
+            runtime.recordSuccess()
+            return buildJsonObject {
+                put("ok", true)
+                put("mode", "clear")
+                put("cleared", true)
+                put("screen_changed", after.signature != before.signature)
+                put("screen", after.formatCompact())
+            }
+        }
+        if (text.isEmpty()) return runtime.incident("invalid_args", "Empty text", "Provide text to type, or use mode='clear'.")
+        if (service.isFocusedFieldPassword()) {
+            return runtime.incident("secure_field_blocked", "Refusing to type into a password/secure field", "Ask the user to enter passwords, PINs, and OTPs manually.")
+        }
+        val beforeSnap = runtime.capture(service)
+        var ok = if (mode == "append") service.appendFocusedText(text) else service.setTextOnFocused(text)
         var autoFocused: String? = null
         if (!ok) {
             // Self-healing auto-focus: find an editable field or search bar on the live screen, tap it, and retry once.
@@ -589,7 +686,10 @@ object ScreenTools {
             if (candidate != null && service.clickElement(candidate, requireCurrentMatch = true)) {
                 autoFocused = candidate.label
                 runtime.awaitScreenSettled(service, live.signature, timeoutMs = 900L)
-                ok = service.setTextOnFocused(text)
+                if (service.isFocusedFieldPassword()) {
+                    return runtime.incident("secure_field_blocked", "Refusing to type into a password/secure field", "Ask the user to enter passwords, PINs, and OTPs manually.")
+                }
+                ok = if (mode == "append") service.appendFocusedText(text) else service.setTextOnFocused(text)
             }
         }
         if (!ok) {
@@ -600,10 +700,23 @@ object ScreenTools {
         var submitted = false
         var submitDispatched = false
         if (submit) {
+            // Fields focused via ACTION_CLICK do not attach the IME, so IME_ENTER is silently dropped.
+            if (!service.isImeAcceptingText()) {
+                service.showImeForFocusedField()
+                afterSnap = runtime.awaitScreenSettled(service, afterSnap.signature).snapshot
+            }
             submitDispatched = service.submitFocused()
             val settled = runtime.awaitScreenSettled(service, afterSnap.signature)
             afterSnap = settled.snapshot
             submitted = submitDispatched && settled.settled && settled.changed
+            if (!submitted && submitDispatched && service.isImeAcceptingText()) {
+                val keyOk = com.example.kora.core.ShizukuHelper.runCommand("input keyevent 66").isSuccess
+                if (keyOk) {
+                    val fallback = runtime.awaitScreenSettled(service, afterSnap.signature)
+                    afterSnap = fallback.snapshot
+                    submitted = fallback.settled && fallback.changed
+                }
+            }
         }
         val changed = afterSnap.signature != beforeSnap.signature
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
@@ -706,7 +819,7 @@ object ScreenTools {
             val elapsedSec = ((System.currentTimeMillis() - startedAt) / 1_000L).toInt()
             com.example.kora.overlay.AgentHudOverlay.show(ctx, "Waiting for '$label' (${elapsedSec}s)...")
             val snap = runtime.capture(service)
-            val match = runtime.findByLabel(snap.elements, label, excludeEditable = true)
+            val match = runtime.findByLabel(snap.elements, label, excludeEditable = true, allowSubstring = false)
             if (match != null) {
                 runtime.recordSuccess()
                 com.example.kora.overlay.AgentHudOverlay.show(ctx, "Found '${match.label}'", autoHideMs = 1_500L)
@@ -736,25 +849,101 @@ object ScreenTools {
     suspend fun scroll(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
         val dir = args.strArg("direction").lowercase()
         val (sw, sh) = KoraAccessibilityService.screenSize(service)
-        val cx = sw * 0.5f
-        val cy = sh * 0.5f
+        val beforeSnap = runtime.capture(service)
+        if (dir !in setOf("up", "down", "left", "right", "top", "bottom")) {
+            return runtime.incident("invalid_args", "Invalid direction '$dir'", "Use up, down, left, right, top, or bottom.")
+        }
+        val rawTarget = args.strArg("target")
+        val requestedTarget = if (rawTarget.isNotBlank()) runtime.resolveTarget(beforeSnap, rawTarget, args.strArg("expected_label")).element
+            ?: return runtime.incident("stale_target", "Scroll target '$rawTarget' is not uniquely visible", "Re-read screen_look and pass a fresh target and expected_label.")
+        else null
+        if (requestedTarget != null && !requestedTarget.scrollable) {
+            return runtime.incident("invalid_target", "Scroll target '${requestedTarget.label}' is not scrollable", "Choose a visible scrollable container or picker wheel.")
+        }
+        val scrollTarget = requestedTarget?.takeIf { it.scrollable } ?: if (requestedTarget == null) beforeSnap.elements
+            .filter { it.scrollable && it.bounds.contains(sw / 2, sh / 2) && it.bounds.width() >= sw * 0.35f && it.bounds.height() >= sh * 0.15f }
+            .minByOrNull { it.bounds.width() * it.bounds.height() } else null
+        val area = scrollTarget?.bounds ?: android.graphics.Rect(0, 0, sw, sh)
+        val cx = area.exactCenterX()
+        val cy = area.exactCenterY()
+        val untilValue = args.strArg("until").trim()
+        val maxSteps = when {
+            args.intArg("steps") != null -> args.intArg("steps")!!.coerceIn(1, 60)
+            untilValue.isNotBlank() -> 60
+            else -> 1
+        }
+        val isCompactWheel = scrollTarget != null && area.height() < sh * 0.45f
+        val wheelLabelNow: (com.example.kora.accessibility.ScreenSnapshot) -> String = { snap ->
+            if (scrollTarget == null) ""
+            else snap.elements.firstOrNull { it.scrollable && it.bounds == area }?.label
+                ?: snap.elements.firstOrNull { it.bounds == area }?.label
+                ?: ""
+        }
+        if (untilValue.isNotBlank() && scrollTarget != null && matchesScrollUntil(wheelLabelNow(beforeSnap), untilValue, runtime)) {
+            val currentLabel = wheelLabelNow(beforeSnap)
+            runtime.recordSuccess()
+            return buildJsonObject {
+                put("ok", true)
+                put("screen_settled", true)
+                put("postcondition_verified", true)
+                put("target_reached", true)
+                put("current_value", currentLabel)
+                put("direction", dir)
+                put("steps_requested", maxSteps)
+                put("steps_completed", 0)
+                put("screen_changed", false)
+                put("screen", beforeSnap.formatCompact())
+            }
+        }
 
         if (dir == "top" || dir == "bottom") {
-            val y1 = if (dir == "bottom") sh * 0.84f else sh * 0.20f
-            val y2 = if (dir == "bottom") sh * 0.14f else sh * 0.84f
-            val startSig = (runtime.lastSnapshot ?: runtime.capture(service)).signature
+            val startSig = beforeSnap.signature
+            fun scrollNode(snap: com.example.kora.accessibility.ScreenSnapshot) =
+                snap.elements.firstOrNull { it.scrollable && it.bounds == area }
+            fun atRequestedEdge(el: com.example.kora.accessibility.ScreenElement?): Boolean {
+                if (el == null) return false
+                // Native Android edge signal: only trust when the node explicitly reports directional scroll state.
+                if (!el.canScrollForward && !el.canScrollBackward) return false
+                return if (dir == "bottom") !el.canScrollForward else !el.canScrollBackward
+            }
+            if (atRequestedEdge(scrollNode(beforeSnap))) {
+                runtime.recordSuccess()
+                return buildJsonObject {
+                    put("ok", true)
+                    put("direction", dir)
+                    put("scroll_count", 0)
+                    put("reached_edge", true)
+                    put("edge_source", "accessibility_action")
+                    put("screen_changed", false)
+                    put("screen", beforeSnap.formatCompact())
+                }
+            }
+            fun contentKey(snap: com.example.kora.accessibility.ScreenSnapshot): String =
+                snap.elements
+                    .filter { it.label.isNotBlank() && !it.scrollable && area.contains(it.bounds.centerX(), it.bounds.centerY()) }
+                    .joinToString("|") { it.label.trim() }
             var prevSig = startSig
+            var prevContent = contentKey(beforeSnap)
             var count = 0
             var reachedEdge = false
+            var edgeSource = "content_unchanged"
             var sameCount = 0
-            // 14 = 12 travel swipes + up to 2 unchanged swipes that confirm the real edge.
+            // Stop immediately when Android reports no further scroll action in that direction; fall back to label comparison for custom views.
             for (step in 1..14) {
-                val ok = service.swipe(cx, y1, cx, y2, 140L)
+                val localY1 = if (dir == "bottom") area.bottom - area.height() * 0.16f else area.top + area.height() * 0.20f
+                val localY2 = if (dir == "bottom") area.top + area.height() * 0.14f else area.bottom - area.height() * 0.16f
+                val ok = service.swipe(cx, localY1, cx, localY2, 160L)
                 if (!ok) break
                 count++
                 delay(280L)
                 val now = runtime.capture(service)
-                if (now.signature == prevSig) {
+                if (atRequestedEdge(scrollNode(now))) {
+                    reachedEdge = true
+                    edgeSource = "accessibility_action"
+                    break
+                }
+                val nowContent = contentKey(now)
+                if (now.signature == prevSig || (prevContent.isNotBlank() && nowContent == prevContent)) {
                     sameCount++
                     if (sameCount >= 2) {
                         reachedEdge = true
@@ -763,42 +952,110 @@ object ScreenTools {
                 } else {
                     sameCount = 0
                     prevSig = now.signature
+                    prevContent = nowContent
                 }
             }
             val finalSnap = runtime.capture(service)
             val realChanged = finalSnap.signature != startSig
             runtime.recordSuccess()
             return buildJsonObject {
-                put("ok", count > 0)
+                put("ok", count > 0 || reachedEdge)
                 put("direction", dir)
                 put("scroll_count", count)
                 put("reached_edge", reachedEdge)
+                put("edge_source", edgeSource)
                 put("screen_changed", realChanged)
                 put("screen", finalSnap.formatCompact())
             }
         }
 
+        val startFrac = if (isCompactWheel) 0.64f else 0.74f
+        val endFrac = if (isCompactWheel) 0.36f else 0.28f
         val (x1, y1, x2, y2) = when (dir) {
-            "down" -> listOf(cx, sh * 0.74f, cx, sh * 0.28f)
-            "up" -> listOf(cx, sh * 0.28f, cx, sh * 0.74f)
-            "left" -> listOf(sw * 0.80f, cy, sw * 0.20f, cy)
-            "right" -> listOf(sw * 0.20f, cy, sw * 0.80f, cy)
+            "down" -> listOf(cx, area.top + area.height() * startFrac, cx, area.top + area.height() * endFrac)
+            "up" -> listOf(cx, area.top + area.height() * endFrac, cx, area.top + area.height() * startFrac)
+            "left" -> listOf(area.left + area.width() * 0.80f, cy, area.left + area.width() * 0.20f, cy)
+            "right" -> listOf(area.left + area.width() * 0.20f, cy, area.left + area.width() * 0.80f, cy)
             else -> return runtime.incident("invalid_args", "Invalid direction '$dir'", "Use up, down, left, right, top, or bottom.")
         }
-        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
-        // Prefer native semantic scroll; if it returns false OR didn't change the screen, fall back to physical swipe.
-        val semanticOk = service.semanticScroll(dir)
-        var settle = if (semanticOk) runtime.awaitScreenSettled(service, beforeSnap.signature) else null
-        var afterSnap = settle?.snapshot ?: beforeSnap
-        var changed = settle?.changed ?: false
-        if (!semanticOk || !changed) {
-            KoraOverlayFx.showSwipe(x1, y1, x2, y2, 320L)
-            val ok = service.swipe(x1, y1, x2, y2, 320L)
-            if (!ok) return runtime.incident("gesture_cancelled", "Scroll cancelled", "Retry scroll.")
-            val settled = runtime.awaitScreenSettled(service, beforeSnap.signature)
-            settle = settled
-            afterSnap = settled.snapshot
-            changed = settled.changed
+        // Prefer the visible scroll container under the viewport center; a screen may expose
+        // several nested scrollables (e.g. wheels plus a settings list).
+        var settle: ScreenSettleResult? = null
+        var afterSnap = beforeSnap
+        var changed = false
+        var completedSteps = 0
+        var targetReached = false
+        var unchangedWheelSteps = 0
+        for (step in 0 until maxSteps) {
+            val stepStart = afterSnap.signature
+            val prevWheelValue = wheelLabelNow(afterSnap)
+            var acted = false
+            // On wheel pickers, tapping the adjacent child (±1) avoids swipe fling/inertia overshoot.
+            if (isCompactWheel && untilValue.isNotBlank() && (dir == "up" || dir == "down")) {
+                val adj = afterSnap.elements.firstOrNull {
+                    it.bounds != area &&
+                        area.contains(it.bounds) &&
+                        if (dir == "up") it.bounds.centerY() < area.centerY() - area.height() / 6
+                        else it.bounds.centerY() > area.centerY() + area.height() / 6
+                }
+                if (adj != null) {
+                    acted = service.tap(adj.bounds.exactCenterX(), adj.bounds.exactCenterY())
+                    if (acted) {
+                        delay(180L)
+                        afterSnap = runtime.capture(service)
+                        settle = null
+                    }
+                }
+            }
+            val wheelChanged = prevWheelValue.isNotBlank() && wheelLabelNow(afterSnap) != prevWheelValue
+            if (!acted || (!wheelChanged && afterSnap.signature == stepStart)) {
+                val semanticOk = scrollTarget != null && service.semanticScroll(dir, scrollTarget.bounds)
+                if (semanticOk) {
+                    if (maxSteps == 1) {
+                        settle = runtime.awaitScreenSettled(service, stepStart)
+                        afterSnap = settle.snapshot
+                    } else {
+                        delay(180L)
+                        afterSnap = runtime.capture(service)
+                        settle = null
+                    }
+                }
+                val afterSemanticChanged = if (prevWheelValue.isNotBlank()) wheelLabelNow(afterSnap) != prevWheelValue else afterSnap.signature != stepStart
+                if (!semanticOk || !afterSemanticChanged) {
+                    val swipeMs = if (isCompactWheel) 340L else if (maxSteps == 1) 320L else 240L
+                    KoraOverlayFx.showSwipe(x1, y1, x2, y2, swipeMs)
+                    if (!service.swipe(x1, y1, x2, y2, swipeMs)) {
+                        if (completedSteps == 0) return runtime.incident("gesture_cancelled", "Scroll cancelled", "Re-read the screen and retry.")
+                        break
+                    }
+                    delay(if (isCompactWheel) 320L else if (maxSteps == 1) 100L else 120L)
+                    afterSnap = runtime.capture(service)
+                    settle = null
+                }
+            }
+            val newWheelValue = wheelLabelNow(afterSnap)
+            val progressed = if (untilValue.isNotBlank() && prevWheelValue.isNotBlank()) {
+                newWheelValue != prevWheelValue
+            } else {
+                afterSnap.signature != stepStart
+            }
+            if (!progressed) {
+                unchangedWheelSteps++
+                if (unchangedWheelSteps >= 2) break
+            } else {
+                unchangedWheelSteps = 0
+                changed = true
+                completedSteps++
+            }
+            if (untilValue.isNotBlank() && scrollTarget != null && matchesScrollUntil(newWheelValue, untilValue, runtime)) {
+                // Re-read after wheel momentum settles so we never claim a mid-fling value.
+                delay(280L)
+                afterSnap = runtime.capture(service)
+                if (matchesScrollUntil(wheelLabelNow(afterSnap), untilValue, runtime)) {
+                    targetReached = true
+                    break
+                }
+            }
         }
         // If a modal/popup is mid-animation (0 items), wait briefly so the real elements appear.
         var retries = 0
@@ -808,15 +1065,36 @@ object ScreenTools {
             retries++
         }
         runtime.recordSuccess()
+        val finalWheelValue = wheelLabelNow(afterSnap)
         return buildJsonObject {
             put("ok", true)
             put("screen_settled", settle?.settled == true)
-            put("postcondition_verified", false)
+            put("postcondition_verified", untilValue.isNotBlank() && targetReached)
+            if (untilValue.isNotBlank()) put("target_reached", targetReached)
+            if (finalWheelValue.isNotBlank()) put("current_value", finalWheelValue)
             put("direction", dir)
+            put("steps_requested", maxSteps)
+            put("steps_completed", completedSteps)
             put("screen_changed", changed)
             runtime.loopWarning()?.let { put("loop_warning", it) }
             put("screen", afterSnap.formatCompact())
         }
+    }
+
+    /** Generic target matcher for picker/wheel scrolls: numeric equality ignores leading zeros & unit hints. */
+    internal fun matchesScrollUntil(currentLabel: String, until: String, runtime: ToolRuntime = ToolRuntime()): Boolean {
+        val normCurrent = runtime.normalizeDigits(currentLabel).trim()
+        val normUntil = runtime.normalizeDigits(until).trim()
+        if (normCurrent.isEmpty() || normUntil.isEmpty()) return false
+        if (normUntil.all { it.isDigit() }) {
+            val leadNum = Regex("^\\s*(\\d+)").find(normCurrent)?.groupValues?.get(1)?.toLongOrNull() ?: return false
+            val targetNum = normUntil.toLongOrNull() ?: return false
+            return leadNum == targetNum
+        }
+        val cleanCurrent = normCurrent.substringBefore("You are now using a picker").trim()
+        return cleanCurrent.equals(normUntil, ignoreCase = true) ||
+            cleanCurrent.startsWith(normUntil, ignoreCase = true) ||
+            Regex("\\b${Regex.escape(normUntil)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanCurrent)
     }
 
     suspend fun swipe(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
@@ -826,14 +1104,20 @@ object ScreenTools {
         val y2n = args.strArg("y2").toFloatOrNull() ?: return runtime.incident("invalid_args", "Bad y2", "Use 0..1.")
         val dur = (args.intArg("duration_ms") ?: 300).coerceIn(80, 1500).toLong()
         val (sw, sh) = KoraAccessibilityService.screenSize(service)
-        val beforeSnap = runtime.lastSnapshot ?: runtime.capture(service)
+        val beforeSnap = runtime.capture(service)
         if (x1n !in 0f..1f || y1n !in 0f..1f || x2n !in 0f..1f || y2n !in 0f..1f) {
             return runtime.incident("invalid_args", "Swipe coordinates out of range", "Use normalized 0..1 values for all four coordinates.")
         }
-        val sx1 = (x1n * sw).coerceIn(0f, sw.toFloat())
-        val sy1 = (y1n * sh).coerceIn(0f, sh.toFloat())
-        val sx2 = (x2n * sw).coerceIn(0f, sw.toFloat())
-        val sy2 = (y2n * sh).coerceIn(0f, sh.toFloat())
+        val rawTarget = args.strArg("target")
+        val target = if (rawTarget.isNotBlank()) runtime.resolveTarget(beforeSnap, rawTarget, args.strArg("expected_label")).element
+            ?: return runtime.incident("stale_target", "Swipe target '$rawTarget' is not uniquely visible", "Re-read screen_look and pass a fresh target and expected_label.")
+        else null
+        if (target != null && !target.scrollable) return runtime.incident("invalid_target", "Swipe target '${target.label}' is not scrollable", "Choose a visible scrollable container or picker wheel.")
+        val region = target?.bounds
+        val sx1 = (x1n * sw).coerceIn(region?.left?.toFloat() ?: 0f, region?.right?.toFloat() ?: sw.toFloat())
+        val sy1 = (y1n * sh).coerceIn(region?.top?.toFloat() ?: 0f, region?.bottom?.toFloat() ?: sh.toFloat())
+        val sx2 = (x2n * sw).coerceIn(region?.left?.toFloat() ?: 0f, region?.right?.toFloat() ?: sw.toFloat())
+        val sy2 = (y2n * sh).coerceIn(region?.top?.toFloat() ?: 0f, region?.bottom?.toFloat() ?: sh.toFloat())
         val holdMs = (args.intArg("hold_start_ms") ?: 0).coerceIn(0, 1500).toLong()
         val isHorizontal = kotlin.math.abs(sy2 - sy1) < sh * 0.08f
         val usedSeekBar = holdMs == 0L && isHorizontal && service.setSeekBarProgress(sy1, (sx2 / sw).coerceIn(0f, 1f))
@@ -873,6 +1157,30 @@ object ScreenTools {
             put("screen_changed", changed)
             runtime.loopWarning()?.let { put("loop_warning", it) }
             put("screen", afterSnap.formatCompact())
+        }
+    }
+
+    suspend fun pinch(service: KoraAccessibilityService, runtime: ToolRuntime, args: JsonObject): JsonObject {
+        val x = args.strArg("x").toFloatOrNull()
+        val y = args.strArg("y").toFloatOrNull()
+        if (x == null || y == null || x !in 0f..1f || y !in 0f..1f) {
+            return runtime.incident("invalid_args", "Invalid pinch center", "Pass x and y in normalized 0..1 coordinates.")
+        }
+        val before = runtime.capture(service)
+        if (!service.pinch(x * before.width, y * before.height, args.boolArg("zoom_in"))) {
+            return runtime.incident("gesture_cancelled", "Pinch gesture was rejected", "The current Android accessibility gesture path may not support this gesture.")
+        }
+        val settle = runtime.awaitScreenSettled(service, before.signature)
+        if (settle.changed) runtime.recordSuccess()
+        return buildJsonObject {
+            put("ok", settle.settled)
+            put("dispatched", true)
+            put("verified", false)
+            put("screen_changed", settle.changed)
+            put("screen_settled", settle.settled)
+            put("app", settle.snapshot.packageName)
+            if (!settle.changed) put("note", "Gesture was dispatched but no screen change was observed; inspect before retrying.")
+            put("screen", settle.snapshot.formatCompact())
         }
     }
 }

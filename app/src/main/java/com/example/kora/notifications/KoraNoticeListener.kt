@@ -102,7 +102,7 @@ object KoraNoticeInbox {
                     val t = o["time_ms"]?.jsonPrimitive?.longOrNull ?: return@forEach
                     if (t < cutoff) return@forEach
                     val pkg = o["pkg"]?.jsonPrimitive?.content.orEmpty()
-                    if (pkg == context.packageName) return@forEach
+                    if (pkg == context.packageName || pkg.contains("skydive", ignoreCase = true)) return@forEach
                     val msgs = o["messages"]?.jsonArray?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }.orEmpty()
                     items.add(
                         SavedNotice(
@@ -122,7 +122,7 @@ object KoraNoticeInbox {
 
     fun record(context: Context, sbn: StatusBarNotification, announce: Boolean = true) {
         val pkg = sbn.packageName.orEmpty()
-        if (pkg.isEmpty() || pkg == context.packageName || !AppAccessStore.isAllowed(pkg)) return
+        if (pkg.isEmpty() || pkg == context.packageName || !AppAccessStore.isAllowed(pkg) || pkg.contains("skydive", ignoreCase = true)) return
         val n = sbn.notification ?: return
         val extras = n.extras ?: Bundle.EMPTY
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
@@ -181,10 +181,15 @@ object KoraNoticeInbox {
     }
 
     private fun isQuietChannel(context: Context, pkg: String, n: Notification): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         val channelId = n.channelId ?: return false
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
-        val importance = runCatching { nm.getNotificationChannel(pkg, channelId)?.importance }.getOrNull() ?: return false
+        val importance = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                nm.getNotificationChannel(pkg, channelId)?.importance
+            } else {
+                nm.getNotificationChannel(channelId)?.importance
+            }
+        }.getOrNull() ?: return false
         return importance <= NotificationManager.IMPORTANCE_LOW
     }
 
@@ -192,7 +197,7 @@ object KoraNoticeInbox {
         synchronized(lock) {
             init(context)
             val cutoff = System.currentTimeMillis() - MAX_AGE_MS
-            items.removeAll { it.timeMs < cutoff || it.pkg == context.packageName }
+            items.removeAll { it.timeMs < cutoff || it.pkg == context.packageName || it.pkg.contains("skydive", ignoreCase = true) }
             return items.sortedByDescending { it.timeMs }
         }
     }

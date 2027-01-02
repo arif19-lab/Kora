@@ -49,6 +49,7 @@ class KoraApp : Application() {
         ShizukuHelper.start(this)
         RecoveryManager.init(this)
         WirelessAdbManager.init(this)
+        com.example.kora.mcp.KoraMcpServer.ensureLoaded(this)
     }
 
     companion object {

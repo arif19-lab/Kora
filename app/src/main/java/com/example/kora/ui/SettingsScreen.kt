@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,6 +42,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +78,7 @@ fun SettingsScreen(
     onOpenProvider: () -> Unit = {},
     onOpenMcp: () -> Unit = {},
     onOpenPersonalMemory: () -> Unit = {},
+    onOpenAppMemory: () -> Unit = {},
     onOpenPhoneControl: () -> Unit,
     onOpenAppAccess: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -83,20 +87,25 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     PageScaffold("Settings", onBack) {
-        GroupLabel("Assistant")
+        val ctx = LocalContext.current
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var assistantHeld by remember { mutableStateOf(com.example.kora.assistant.AssistantRole.held(ctx)) }
+        var boosting by remember { mutableStateOf(false) }
+        var wakeOn by remember { mutableStateOf(com.example.kora.wakeword.WakeWordService.isEnabled(ctx)) }
+        var splashOn by remember { mutableStateOf(com.example.kora.ui.KoraSplashPrefs.isEnabled(ctx)) }
+        var currentOrbTheme by remember { mutableStateOf(com.example.kora.ui.components.OrbThemePrefs.loadTheme(ctx)) }
+        var autoCycle by remember { mutableStateOf(com.example.kora.ui.components.OrbThemePrefs.loadAutoCycle(ctx)) }
+        var showOrbPicker by remember { mutableStateOf(false) }
+
+        val isDark = KoraUi.colors.isDark
+        val bgAlpha = if (isDark) 0.18f else 0.13f
+
+        // GROUP 1: AI & VOICE ENGINE
+        GroupLabel("AI & Voice Engine")
         GroupCard {
-            val ctx = LocalContext.current
-            val scope = androidx.compose.runtime.rememberCoroutineScope()
-            var assistantHeld by remember { mutableStateOf(com.example.kora.assistant.AssistantRole.held(ctx)) }
-            var boosting by remember { mutableStateOf(false) }
-            var wakeOn by remember { mutableStateOf(com.example.kora.wakeword.WakeWordService.isEnabled(ctx)) }
-            var splashOn by remember { mutableStateOf(com.example.kora.ui.KoraSplashPrefs.isEnabled(ctx)) }
-            val isDark = KoraUi.colors.isDark
-            val bgAlpha = if (isDark) 0.18f else 0.13f
             ListRow(
                 icon = KoraIcons.Spark,
-                title = "Model",
-                subtitle = "${config.model} \u00B7 ${shortVoiceLabel(config.voice)}",
+                title = "Model & Voice",
                 first = true,
                 iconTint = Color(0xFF3B82F6),
                 iconBg = Color(0xFF3B82F6).copy(alpha = bgAlpha),
@@ -108,45 +117,24 @@ fun SettingsScreen(
                 )
                 RowChevron()
             }
-            McpSettingsRow(onClick = onOpenMcp)
+
             ListRow(
-                icon = KoraIcons.Mic,
-                title = "Default assistant",
-                subtitle = if (com.example.kora.assistant.AssistantRole.shellReady()) {
-                    "Shizuku boost"
-                } else {
-                    "Power button"
-                },
-                iconTint = Color(0xFF06B6D4),
-                iconBg = Color(0xFF06B6D4).copy(alpha = bgAlpha),
-                onClick = {
-                    if (com.example.kora.assistant.AssistantRole.shellReady() && !boosting) {
-                        boosting = true
-                        scope.launch {
-                            com.example.kora.assistant.AssistantRole.boostByShell(ctx)
-                            assistantHeld = com.example.kora.assistant.AssistantRole.held(ctx)
-                            boosting = false
-                        }
-                    } else {
-                        ctx.startActivity(com.example.kora.assistant.AssistantRole.settingsIntent(ctx))
-                        assistantHeld = com.example.kora.assistant.AssistantRole.held(ctx)
-                    }
-                },
+                icon = KoraIcons.Spark,
+                title = "Change Orb",
+                iconTint = Color(0xFF8B5CF6),
+                iconBg = Color(0xFF8B5CF6).copy(alpha = bgAlpha),
+                onClick = { showOrbPicker = true },
             ) {
                 RowValue(
-                    when {
-                        boosting -> "Boosting..."
-                        assistantHeld -> "Active"
-                        else -> "Off"
-                    },
-                    if (assistantHeld) ValueTone.Plain else ValueTone.Warn,
+                    if (autoCycle) "Auto 6s" else currentOrbTheme.label,
+                    ValueTone.Plain,
                 )
                 RowChevron()
             }
+
             ListRow(
                 icon = KoraIcons.Sound,
                 title = "Wake word",
-                subtitle = "Hey Kora",
                 iconTint = Color(0xFFF59E0B),
                 iconBg = Color(0xFFF59E0B).copy(alpha = bgAlpha),
                 onClick = {
@@ -175,10 +163,108 @@ fun SettingsScreen(
                     },
                 )
             }
+        }
+
+        // GROUP 2: AUTOMATION & CONTROL
+        GroupLabel("Automation & Control")
+        GroupCard {
+            ListRow(
+                icon = KoraIcons.Mic,
+                title = "Default assistant",
+                first = true,
+                iconTint = Color(0xFF06B6D4),
+                iconBg = Color(0xFF06B6D4).copy(alpha = bgAlpha),
+                onClick = {
+                    if (com.example.kora.assistant.AssistantRole.shellReady() && !boosting) {
+                        boosting = true
+                        scope.launch {
+                            com.example.kora.assistant.AssistantRole.boostByShell(ctx)
+                            assistantHeld = com.example.kora.assistant.AssistantRole.held(ctx)
+                            boosting = false
+                        }
+                    } else {
+                        ctx.startActivity(com.example.kora.assistant.AssistantRole.settingsIntent(ctx))
+                        assistantHeld = com.example.kora.assistant.AssistantRole.held(ctx)
+                    }
+                },
+            ) {
+                RowValue(
+                    when {
+                        boosting -> "Boosting..."
+                        assistantHeld -> "Active"
+                        else -> "Off"
+                    },
+                    if (assistantHeld) ValueTone.Plain else ValueTone.Warn,
+                )
+                RowChevron()
+            }
+
+            ListRow(
+                icon = KoraIcons.Phone,
+                title = "Phone control",
+                iconTint = Color(0xFF10B981),
+                iconBg = Color(0xFF10B981).copy(alpha = bgAlpha),
+                onClick = onOpenPhoneControl,
+            ) {
+                val ready = perms.accessibilityRunning && perms.micAllowed
+                RowValue(
+                    if (ready) "Ready" else "Setup",
+                    if (ready) ValueTone.Plain else ValueTone.Warn,
+                )
+                RowChevron()
+            }
+
+            ListRow(
+                icon = KoraIcons.Shield,
+                title = "App access",
+                iconTint = Color(0xFF6366F1),
+                iconBg = Color(0xFF6366F1).copy(alpha = bgAlpha),
+                onClick = onOpenAppAccess,
+            ) {
+                val blockedCount by com.example.kora.core.AppAccessStore.blocked.collectAsState()
+                RowValue(
+                    if (blockedCount.isEmpty()) "All allowed" else "${blockedCount.size} blocked",
+                    if (blockedCount.isEmpty()) ValueTone.Plain else ValueTone.Warn,
+                )
+                RowChevron()
+            }
+
+            ListRow(
+                icon = KoraIcons.Bell,
+                title = "Notifications",
+                iconTint = Color(0xFFEF4444),
+                iconBg = Color(0xFFEF4444).copy(alpha = bgAlpha),
+                onClick = onOpenNotifications,
+            ) {
+                val live = com.example.kora.notifications.KoraNoticeListener.current != null
+                RowValue(
+                    if (live) "Active" else "Setup",
+                    if (live) ValueTone.Plain else ValueTone.Warn,
+                )
+                RowChevron()
+            }
+        }
+
+        // GROUP 3: DEVICE ACCESS PERMISSIONS (Stop, Lock, Unlock, Camera, Mic, Overlay, Battery)
+        val koraApp = com.example.kora.KoraApp.instance
+        DeviceAccessSection(koraApp.deviceAccess.settings, localTasks = true)
+
+        // GROUP 4: MEMORY
+        GroupLabel("Memory")
+        GroupCard {
+            PersonalMemorySection(onClick = onOpenPersonalMemory, first = true)
+            AppMemorySection(onClick = onOpenAppMemory, first = false)
+        }
+
+
+
+        // GROUP 5: EXPERIENCE & PREFERENCES
+        GroupLabel("Experience")
+        GroupCard {
             ListRow(
                 icon = KoraIcons.Play,
                 title = "Splash video",
-                subtitle = "Opening animation on app launch",
+                first = true,
                 iconTint = Color(0xFFEC4899),
                 iconBg = Color(0xFFEC4899).copy(alpha = bgAlpha),
                 onClick = {
@@ -195,72 +281,27 @@ fun SettingsScreen(
                     },
                 )
             }
+            McpSettingsRow(onClick = onOpenMcp)
         }
 
-        val capDark = KoraUi.colors.isDark
-        val capBgAlpha = if (capDark) 0.18f else 0.13f
-        GroupLabel("Capabilities")
-        GroupCard {
-            ListRow(
-                icon = KoraIcons.Phone,
-                title = "Phone control",
-                subtitle = "Accessibility & Shizuku",
-                first = true,
-                iconTint = Color(0xFF10B981),
-                iconBg = Color(0xFF10B981).copy(alpha = capBgAlpha),
-                onClick = onOpenPhoneControl,
-            ) {
-                val ready = perms.accessibilityRunning && perms.micAllowed
-                RowValue(
-                    if (ready) "Ready" else "Setup",
-                    if (ready) ValueTone.Plain else ValueTone.Warn,
-                )
-                RowChevron()
-            }
-            ListRow(
-                icon = KoraIcons.Shield,
-                title = "App access",
-                subtitle = "Per-app permissions",
-                iconTint = Color(0xFF6366F1),
-                iconBg = Color(0xFF6366F1).copy(alpha = capBgAlpha),
-                onClick = onOpenAppAccess,
-            ) {
-                val blockedCount by com.example.kora.core.AppAccessStore.blocked.collectAsState()
-                RowValue(
-                    if (blockedCount.isEmpty()) "All allowed" else "${blockedCount.size} blocked",
-                    if (blockedCount.isEmpty()) ValueTone.Plain else ValueTone.Warn,
-                )
-                RowChevron()
-            }
-            ListRow(
-                icon = KoraIcons.Bell,
-                title = "Notifications",
-                subtitle = "48h inbox & auto-read",
-                iconTint = Color(0xFFEF4444),
-                iconBg = Color(0xFFEF4444).copy(alpha = capBgAlpha),
-                onClick = onOpenNotifications,
-            ) {
-                val live = com.example.kora.notifications.KoraNoticeListener.current != null
-                RowValue(
-                    if (live) "Active" else "Setup",
-                    if (live) ValueTone.Plain else ValueTone.Warn,
-                )
-                RowChevron()
-            }
-            ListRow(
-                icon = KoraIcons.Gear,
-                title = "Recovery",
-                subtitle = "Auto-repair & health",
-                iconTint = Color(0xFF14B8A6),
-                iconBg = Color(0xFF14B8A6).copy(alpha = capBgAlpha),
-                onClick = onOpenRecovery,
-            ) { RowChevron() }
+        if (showOrbPicker) {
+            OrbPickerDialog(
+                currentTheme = currentOrbTheme,
+                autoCycle = autoCycle,
+                onSelectTheme = { picked ->
+                    currentOrbTheme = picked
+                    autoCycle = false
+                    com.example.kora.ui.components.OrbThemePrefs.saveTheme(ctx, picked)
+                    com.example.kora.overlay.KoraOrbOverlay.setTheme(picked, autoCycle = false)
+                },
+                onToggleAutoCycle = { next ->
+                    autoCycle = next
+                    com.example.kora.ui.components.OrbThemePrefs.saveAutoCycle(ctx, next)
+                    com.example.kora.overlay.KoraOrbOverlay.setAutoCycle(next)
+                },
+                onDismiss = { showOrbPicker = false },
+            )
         }
-
-        val koraApp = com.example.kora.KoraApp.instance
-        DeviceAccessSection(koraApp.deviceAccess.settings, localTasks = true)
-        PersonalMemorySection(onClick = onOpenPersonalMemory)
-        AppMemorySection()
 
         Spacer(Modifier.height(24.dp))
     }
@@ -501,5 +542,195 @@ fun PhoneControlScreen(
             ) { RowChevron() }
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun OrbPickerDialog(
+    currentTheme: com.example.kora.ui.components.OrbColorTheme,
+    autoCycle: Boolean,
+    onSelectTheme: (com.example.kora.ui.components.OrbColorTheme) -> Unit,
+    onToggleAutoCycle: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = KoraUi.colors
+    val cardBg = if (c.isDark) Color(0xFF1C1C1E) else Color.White
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(cardBg)
+                    .border(
+                        0.6.dp,
+                        c.hair,
+                        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    )
+                    .clickable(enabled = false) {}
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Color(0xFF8B5CF6).copy(alpha = if (c.isDark) 0.18f else 0.13f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                KoraIcons.Spark,
+                                contentDescription = null,
+                                tint = Color(0xFF8B5CF6),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Change Orb",
+                                fontSize = 18.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                color = c.ink,
+                            )
+                            Text(
+                                text = if (autoCycle) "Auto 6s Cycle" else currentTheme.label,
+                                fontSize = 13.sp,
+                                color = c.ink2,
+                            )
+                        }
+                    }
+
+                    // Sleek Square Close Button Box
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(c.fill)
+                            .clickable { onDismiss() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            KoraIcons.Close,
+                            contentDescription = "Close",
+                            tint = c.ink2,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = c.hair)
+
+                // Auto 6s Cycle Toggle Card
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (autoCycle) c.accentSoft else c.fill)
+                        .clickable { onToggleAutoCycle(!autoCycle) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto Color Cycle",
+                            fontSize = 15.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            color = if (autoCycle) c.accent else c.ink,
+                        )
+                        Text(
+                            text = "Morphs themes every 6 seconds",
+                            fontSize = 12.sp,
+                            color = c.ink2,
+                        )
+                    }
+                    KoraStyleSwitch(
+                        checked = autoCycle,
+                        onCheckedChange = { onToggleAutoCycle(it) },
+                    )
+                }
+
+                // 8 Theme Cards Grid
+                val themes = com.example.kora.ui.components.OrbColorTheme.entries
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    themes.chunked(2).forEach { rowThemes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowThemes.forEach { theme ->
+                                val selected = !autoCycle && theme == currentTheme
+                                val accentCol = Color(theme.accent[0], theme.accent[1], theme.accent[2])
+                                val midCol = Color(theme.mid[0], theme.mid[1], theme.mid[2])
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            if (selected) c.accentSoft else c.fill,
+                                        )
+                                        .border(
+                                            width = if (selected) 1.5.dp else 0.5.dp,
+                                            color = if (selected) c.accent else c.hair,
+                                            shape = RoundedCornerShape(16.dp),
+                                        )
+                                        .clickable { onSelectTheme(theme) }
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    androidx.compose.ui.graphics.Brush.linearGradient(listOf(accentCol, midCol))
+                                                )
+                                                .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                        )
+                                        Text(
+                                            text = theme.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
+                                            color = if (selected) c.accent else c.ink,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

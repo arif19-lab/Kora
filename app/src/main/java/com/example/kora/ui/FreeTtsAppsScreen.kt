@@ -103,7 +103,12 @@ fun FreeTtsAppsScreen(
                 }
                 .distinctBy { it.packageName }
             val extras = (KoraNoticeInbox.listAll(ctx).map { it.pkg } + KoraProactiveNotifier.loadSpeakApps(ctx))
-                .filter { it.isNotBlank() && it != ctx.packageName && it != "android" && launchable.none { a -> a.packageName == it } }
+                .filter { pkg ->
+                    pkg.isNotBlank() &&
+                        pkg != ctx.packageName &&
+                        pkg != "android" &&
+                        launchable.none { a -> a.packageName == pkg }
+                }
                 .distinct()
                 .map { pkg ->
                     val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()

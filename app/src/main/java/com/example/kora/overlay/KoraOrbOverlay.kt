@@ -103,7 +103,8 @@ object KoraOrbOverlay {
                 } else {
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 },
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                (if (callScreenActive) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
@@ -151,9 +152,10 @@ object KoraOrbOverlay {
         val m = wm ?: return
         val p = orbParams ?: return
         val dp = v.resources.displayMetrics.density
-        val targetW = if (tightIsland) (118f * dp).toInt() else (188f * dp).toInt()
-        val targetH = if (tightIsland) (42f * dp).toInt() else (188f * dp).toInt()
-        val targetY = if (tightIsland) (19f * dp).toInt() else 0
+        // Exact original pill center is y=24dp (top=8dp, bottom=40dp, width=108dp).
+        val targetW = if (tightIsland) (116f * dp).toInt() else (188f * dp).toInt()
+        val targetH = if (tightIsland) (40f * dp).toInt() else (188f * dp).toInt()
+        val targetY = if (tightIsland) (4f * dp).toInt() else 0
         if (p.width == targetW && p.height == targetH && p.y == targetY) return
         p.width = targetW
         p.height = targetH
@@ -165,7 +167,8 @@ object KoraOrbOverlay {
         val v = orbView ?: return
         val m = wm ?: return
         val p = orbParams ?: return
-        val nextFlags = if (passThrough) {
+        val effectivePassThrough = passThrough || callScreenActive
+        val nextFlags = if (effectivePassThrough) {
             p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         } else {
             p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -173,7 +176,38 @@ object KoraOrbOverlay {
         if (p.flags != nextFlags) {
             p.flags = nextFlags
             runCatching { m.updateViewLayout(v, p) }
-            v.alpha = if (passThrough) 0.45f else 1f
+            v.alpha = 1f
+        }
+    }
+
+    @Volatile
+    private var callScreenActive = false
+
+    fun setCallScreenActive(active: Boolean) {
+        callScreenActive = active
+        mainHandler.post {
+            val v = orbView ?: return@post
+            if (active) {
+                v.setIslandModeAnimated(true)
+            }
+        }
+    }
+
+    fun isCallScreenActive(): Boolean = callScreenActive
+
+    fun setTheme(theme: com.example.kora.ui.components.OrbColorTheme, autoCycle: Boolean = false) {
+        if (orbView == null) return
+        mainHandler.post {
+            val v = orbView ?: return@post
+            v.setTheme(theme, autoCycle)
+        }
+    }
+
+    fun setAutoCycle(enabled: Boolean) {
+        if (orbView == null) return
+        mainHandler.post {
+            val v = orbView ?: return@post
+            v.setAutoCycle(enabled)
         }
     }
 
@@ -266,6 +300,9 @@ object KoraOrbOverlay {
             userAudioLevel = 0.0f
             agentAudioLevel = 0.0f
             voiceMode = OrbVoiceMode.IDLE
+            colorTheme = com.example.kora.ui.components.OrbThemePrefs.loadTheme(context)
+            autoColorCycle = com.example.kora.ui.components.OrbThemePrefs.loadAutoCycle(context)
+            autoColorIntervalSec = 6.0f
             lightningStrength = 1.0f
         }
         private val orbTextureView = OrbTextureView(context, glParams)
@@ -326,13 +363,26 @@ object KoraOrbOverlay {
             mode = newMode
         }
 
+        fun setTheme(theme: com.example.kora.ui.components.OrbColorTheme, autoCycle: Boolean = false) {
+            glParams.colorTheme = theme
+            glParams.autoColorCycle = autoCycle
+            glParams.markDirty()
+            orbTextureView.notifyParamsUpdated()
+        }
+
+        fun setAutoCycle(enabled: Boolean) {
+            glParams.autoColorCycle = enabled
+            glParams.markDirty()
+            orbTextureView.notifyParamsUpdated()
+        }
+
         fun startAnim() {
             animator?.cancel()
             lastFrameNs = System.nanoTime()
             isClosing = false
-            isIsland = false
+            isIsland = callScreenActive
             tightWindowActive = false
-            islandProg = 0f
+            islandProg = if (callScreenActive) 1f else 0f
             islandVel = 0f
             dragOffsetX = 0f
             dragOffsetY = 0f
@@ -418,7 +468,7 @@ object KoraOrbOverlay {
                     }
                     glParams.userAudioLevel = userLvl.coerceIn(0f, 1.25f)
                     glParams.agentAudioLevel = agentLvl.coerceIn(0f, 1.25f)
-                    glParams.audioLevel = (smoothEnergy * 1.25f).coerceIn(0f, 1.5f)
+                    glParams.audioLevel = maxOf(userLvl, agentLvl).coerceIn(0f, 1.25f)
                     glParams.speed = 1.0f + smoothEnergy * 0.45f
                     glParams.lightningStrength = 1.0f
                     glParams.markDirty()
@@ -489,6 +539,7 @@ object KoraOrbOverlay {
         }
 
         private fun expandFromIsland() {
+            if (callScreenActive) return
             if (tightWindowActive) {
                 tightWindowActive = false
                 onBoundsModeChanged(false)
@@ -531,6 +582,7 @@ object KoraOrbOverlay {
         override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = true
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (callScreenActive) return false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     longPressed = false
@@ -596,7 +648,7 @@ object KoraOrbOverlay {
     }
 
     /** Sleek iPhone 18 Pro Max OLED capsule with 3-layer flowing liquid silk ribbon waves. */
-    private class IslandPillView(context: Context) : View(context) {
+    internal class IslandPillView(context: Context) : View(context) {
         private val dp = context.resources.displayMetrics.density
         private var timeSec = 0f
         private var smoothEnergy = 0.08f

@@ -70,7 +70,26 @@ object ScreenOcrFallback {
             val normalized = found.label.trim().lowercase()
             existing.any { element ->
                 val label = element.label.trim().lowercase()
-                label == normalized || label.contains(normalized)
+                val textMatch = label == normalized || label.contains(normalized) ||
+                    (element.role == "ocr_text" && normalized.contains(label))
+                val digitBoundsMatch = element.role != "ocr_text" && element.clickable &&
+                    label.any { it.isDigit() } && normalized.any { it.isDigit() } &&
+                    boundsOverlapRatio(element.bounds, found.bounds) >= 0.2f &&
+                    normalized.any { it == '+' || it == '÷' || it == '×' || it == '-' || it == '/' }
+                textMatch || digitBoundsMatch
             }
         }
+
+    private fun boundsOverlapRatio(a: Rect, b: Rect): Float {
+        val left = maxOf(a.left, b.left)
+        val top = maxOf(a.top, b.top)
+        val right = minOf(a.right, b.right)
+        val bottom = minOf(a.bottom, b.bottom)
+        val overlap = (right - left).coerceAtLeast(0).toLong() * (bottom - top).coerceAtLeast(0)
+        val smaller = minOf(
+            (a.right - a.left).coerceAtLeast(0).toLong() * (a.bottom - a.top).coerceAtLeast(0),
+            (b.right - b.left).coerceAtLeast(0).toLong() * (b.bottom - b.top).coerceAtLeast(0),
+        )
+        return if (smaller <= 0) 0f else overlap.toFloat() / smaller
+    }
 }

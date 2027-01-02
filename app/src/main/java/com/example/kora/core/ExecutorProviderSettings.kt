@@ -1148,6 +1148,7 @@ object ExecutorProviderSettings {
         }
         return buildJsonArray {
             add(fn("open_app", "Open app"))
+            add(fn("open_deep_link", "Open URL or deep link (tel/sms/mailto/geo)"))
             add(fn("close_app", "Close app"))
             add(fn("list_apps", "List installed apps"))
             add(fn("screen_look", "Read live screen"))
@@ -1159,6 +1160,7 @@ object ExecutorProviderSettings {
             add(fn("type_text", "Type text"))
             add(fn("scroll", "Scroll screen"))
             add(fn("swipe", "Swipe normalized coords"))
+            add(fn("pinch", "Perform a two-finger pinch gesture"))
             add(fn("wait_for_element", "Wait for label"))
             add(fn("system_action", "System nav"))
             add(fn("device_control", "Toggle volume/brightness/wifi/bt/dnd/settings"))
@@ -1169,6 +1171,8 @@ object ExecutorProviderSettings {
             add(fn("device_status", "Read phone status"))
             add(fn("task_status", "Check which exact model/provider ran the latest Executor task and its status"))
             add(fn("read_task_result", "Read the latest finished Executor task result"))
+            add(fn("get_execution_history", "Read recent Executor task history"))
+            add(fn("resume_task", "Retry an unfinished Executor goal from the current screen"))
             add(fn("app_details", "Read app info"))
             add(fn("done", "Mark goal complete"))
         }

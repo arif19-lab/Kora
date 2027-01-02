@@ -104,6 +104,80 @@ class KoraAccuracyFixesTest {
         assertTrue(TaskExecutor.hasVisibleEvidence("calculate 247 multiplied by 36 and show 8892", "8892", screen))
         assertFalse(TaskExecutor.hasVisibleEvidence("calculate 247 multiplied by 36 and show 8892", "8893", screen))
         assertFalse(TaskExecutor.hasVisibleEvidence("calculate 247 multiplied by 36 and show 8892", "success", screen))
+        val sentence = ScreenSnapshot("com.coloros.calculator", listOf(el(5, "7+8"), el(6, "15")), 1080, 2400)
+        assertTrue(TaskExecutor.hasVisibleEvidence("compute 7 + 8 and verify 15", "The visible result is 15", sentence))
+        assertTrue(
+            TaskExecutor.hasVisibleEvidence(
+                "On the current Calculator screen, compute 7 + 8 and verify the visible result 15.",
+                "15",
+                sentence,
+            ),
+        )
+        val multiRow = ScreenSnapshot(
+            "com.example.clock",
+            listOf(
+                el(5, "2:34 · AM · Ring once").copy(bounds = Rect(48, 513, 1032, 793)),
+                el(8, "3:22 · AM · Ring once").copy(bounds = Rect(48, 829, 1032, 1109)),
+            ),
+            1080,
+            2400,
+        )
+        assertTrue(
+            TaskExecutor.hasVisibleEvidence(
+                "create two alarms: 3:22 AM and 2:34 AM",
+                "2:34 AM and 3:22 AM",
+                multiRow,
+            ),
+        )
+        assertFalse(
+            TaskExecutor.hasVisibleEvidence(
+                "create two alarms: 3:22 AM and 2:34 AM",
+                "2:34 AM and 9:99 AM",
+                multiRow,
+            ),
+        )
+    }
+
+    @Test
+    fun deletionIsVerifiedByEmptyStateOrMissingTargetWithoutLanguageWordLists() {
+        val emptyAlarms = ScreenSnapshot(
+            "com.coloros.alarmclock",
+            listOf(el(2, "No alarms").copy(bounds = Rect(430, 1594, 650, 1659))),
+            1080,
+            2400,
+        )
+        val otherAlarm = ScreenSnapshot(
+            "com.coloros.alarmclock",
+            listOf(
+                el(2, "Alarm").copy(bounds = Rect(0, 110, 1080, 395)),
+                el(5, "7:12 · PM · Ring once").copy(bounds = Rect(48, 513, 1032, 793)),
+            ),
+            1080,
+            2400,
+        )
+        val deletedAlarmStillVisible = ScreenSnapshot(
+            "com.coloros.alarmclock",
+            listOf(
+                el(2, "Alarm").copy(bounds = Rect(0, 110, 1080, 395)),
+                el(5, "4:44 · AM · Ring once").copy(bounds = Rect(48, 513, 1032, 793)),
+            ),
+            1080,
+            2400,
+        )
+        val mixedLanguageGoal = "Clock এ 4:44 AM alarmটা delete করে দাও"
+
+        assertTrue(TaskExecutor.hasDeletionEvidence(mixedLanguageGoal, emptyAlarms, true))
+        assertTrue(TaskExecutor.hasVisibleEvidence(mixedLanguageGoal, "No alarms", emptyAlarms))
+        assertTrue(TaskExecutor.hasDeletionEvidence("delete the 4:44 alarm", otherAlarm, true))
+        assertFalse(TaskExecutor.hasDeletionEvidence("delete the 4:44 alarm", deletedAlarmStillVisible, true))
+        assertFalse(TaskExecutor.hasDeletionEvidence("create a 4:44 alarm", emptyAlarms, false))
+    }
+
+    @Test
+    fun appPackageCanProveRequestedAppIsOpen() {
+        val screen = ScreenSnapshot("com.coloros.calculator", listOf(el(1, "Equals")), 1080, 2400)
+        assertTrue(TaskExecutor.hasVisibleEvidence("Open Calculator app", "Calculator", screen))
+        assertFalse(TaskExecutor.hasVisibleEvidence("Open Calculator app", "Settings", screen))
     }
 
     @Test
@@ -186,6 +260,16 @@ class KoraAccuracyFixesTest {
     }
 
     @Test
+    fun ocrTextAlreadyCoveredByNativeTextIsNotDuplicated() {
+        val native = listOf(el(5, "144+12").copy(role = "button", bounds = Rect(10, 10, 110, 30)))
+        val ocr = ScreenOcrFallback.toElements(
+            listOf(ScreenOcrFallback.OcrLine("144+12", 10, 10, 110, 30)),
+            startIndex = 5,
+        )
+        assertTrue(ScreenOcrFallback.supplement(native, ocr).isEmpty())
+    }
+
+    @Test
     fun findByLabelResolvesCalculatorSymbolsToSpokenLabels() {
         val runtime = ToolRuntime()
         val calc = listOf(
@@ -221,6 +305,108 @@ class KoraAccuracyFixesTest {
         )
         assertEquals(2, runtime.findByLabel(searchResults, "Battery", excludeEditable = true)?.index)
         assertNull(runtime.findByLabel(listOf(el(1, "battery", editable = true, clickable = false)), "Battery", excludeEditable = true))
+    }
+
+    @Test
+    fun waitMatchingDoesNotAcceptSubstringOfUnrelatedRow() {
+        val runtime = ToolRuntime()
+        val rows = listOf(
+            el(1, "System & update · Storage · Developer Options", clickable = true),
+            el(2, "Storage · About device > Storage", clickable = true),
+        )
+        assertNull(runtime.findByLabel(rows.take(1), "Storage", excludeEditable = true, allowSubstring = false))
+        assertEquals(2, runtime.findByLabel(rows, "Storage", excludeEditable = true, allowSubstring = false)?.index)
+    }
+
+    @Test
+    fun noEffectPressDoesNotCountAsExecutorProgress() {
+        val noChange = kotlinx.serialization.json.buildJsonObject {
+            put("ok", true)
+            put("screen_changed", false)
+        }
+        assertFalse(TaskExecutor.actionMadeProgress("press", noChange, false))
+        val changed = kotlinx.serialization.json.buildJsonObject {
+            put("ok", true)
+            put("screen_changed", true)
+        }
+        assertTrue(TaskExecutor.actionMadeProgress("press", changed, false))
+        assertTrue(TaskExecutor.actionMadeProgress("device_status", noChange, false))
+    }
+
+    @Test
+    fun indexTargetsInSequenceRequireExpectedLabels() {
+        assertEquals(listOf("#9"), ScreenTools.missingExpectedLabels(listOf("Clear", "#9"), listOf("Clear")))
+        assertTrue(ScreenTools.missingExpectedLabels(listOf("Clear", "9"), listOf("Clear")).isEmpty())
+        assertTrue(ScreenTools.missingExpectedLabels(listOf("Clear", "#9"), listOf("Clear", "2")).isEmpty())
+        assertTrue(ScreenTools.missingExpectedLabels(listOf("Clear", "2"), emptyList()).isEmpty())
+    }
+
+    @Test
+    fun pickerExpectedLabelsIgnoreAccessibilityUsageHintAndUnitSuffix() {
+        val picker = ScreenSnapshot(
+            "com.example.clock",
+            listOf(el(7, "11hourYou are now using a picker. Swipe up or down to choose a value.").copy(role = "picker", scrollable = true)),
+            1080,
+            2400,
+        )
+        val resolved = ToolRuntime().resolveTarget(
+            picker,
+            "#7",
+            "11hourYou are now using a picker. Swipe up or down to choose a value.",
+        )
+        assertEquals("11hourYou are now using a picker. Swipe up or down to choose a value.", resolved.element?.label)
+        val stale = ToolRuntime().resolveTarget(
+            picker.copy(elements = picker.elements.map { it.copy(index = 8) }),
+            "#7",
+            "11hourYou are now using a picker. Swipe up or down to choose a value.",
+        )
+        assertEquals(8, stale.element?.index)
+        val changedValue = ToolRuntime().resolveTarget(
+            picker.copy(elements = listOf(el(8, "12hourYou are now using a picker. Swipe up or down to choose a value.").copy(role = "picker", scrollable = true))),
+            "#7",
+            "11hourYou are now using a picker. Swipe up or down to choose a value.",
+        )
+        assertNull(changedValue.element)
+    }
+
+    @Test
+    fun completedPressSequenceRequiresExplicitCompletionSignal() {
+        val response = buildJsonObject {
+            put("ok", true)
+            put("screen_changed", true)
+            put("sequence_complete", false)
+        }
+        assertFalse(TaskExecutor.actionMadeProgress("press_sequence", response, true))
+        val complete = buildJsonObject {
+            put("ok", true)
+            put("screen_changed", true)
+            put("sequence_complete", true)
+        }
+        assertTrue(TaskExecutor.actionMadeProgress("press_sequence", complete, true))
+    }
+
+    @Test
+    fun matchesScrollUntilChecksNumericAndTextWheelLabels() {
+        assertTrue(ScreenTools.matchesScrollUntil("03minuteYou are now using a picker. Swipe up or down to choose a value.", "3"))
+        assertTrue(ScreenTools.matchesScrollUntil("22minuteYou are now using a picker.", "22"))
+        assertFalse(ScreenTools.matchesScrollUntil("13minuteYou are now using a picker.", "3"))
+        assertFalse(ScreenTools.matchesScrollUntil("30minuteYou are now using a picker.", "3"))
+        assertTrue(ScreenTools.matchesScrollUntil("PMYou are now using a picker.", "PM"))
+        assertFalse(ScreenTools.matchesScrollUntil("AMYou are now using a picker.", "PM"))
+        assertTrue(ScreenTools.matchesScrollUntil("March", "march"))
+    }
+
+    @Test
+    fun plannerPromptIncludesExecutedActionsAndGenericBatchRule() {
+        val source = java.io.File("src/main/java/com/example/kora/accessibility/Decision2Client.kt").readText()
+        assertTrue(source.contains("Completed actions: ${'$'}{completedSteps.takeLast(20).joinToString"))
+        assertTrue(source.contains("do not split dependent taps into separate press calls"))
+        assertTrue(source.contains("calculate the distance and direction from the visible current value"))
+        assertTrue(source.contains("\"steps\":8"))
+        assertTrue(source.contains("\"hold\":true"))
+        assertTrue(source.contains("\\\"user_authorized\\\":true"))
+        assertTrue(ScreenTools.specs.first { it.name == "scroll" }.params.any { it.name == "steps" })
+        assertFalse(source.contains("com.coloros.calculator"))
     }
 
     @Test

@@ -18,6 +18,8 @@ data class ScreenElement(
     val resourceId: String,
     val positionTag: String,
     val progress: String = "",
+    val canScrollForward: Boolean = false,
+    val canScrollBackward: Boolean = false,
 ) {
     val centerX: Int get() = bounds.centerX()
     val centerY: Int get() = bounds.centerY()
@@ -47,7 +49,17 @@ data class ScreenSnapshot(
                 if (e.editable) add("input")
                 if (e.checked == true) add("ON")
                 if (e.checked == false) add("OFF")
-                if (e.scrollable) add("scroll")
+                if (e.scrollable) {
+                    add("scroll")
+                    when {
+                        e.canScrollBackward && e.canScrollForward -> {
+                            add("more_up")
+                            add("more_down")
+                        }
+                        e.canScrollForward -> add("at_top")
+                        e.canScrollBackward -> add("at_bottom")
+                    }
+                }
                 if (e.progress.isNotEmpty()) add("val=${e.progress}")
             }.joinToString(",")
             append("#${e.index} ")
@@ -286,6 +298,8 @@ object ScreenSnapshotBuilder {
                                 val m = if (it.max <= 1.5f) "%.2f".format(it.max) else "${it.max.toInt()}"
                                 "$c/$m"
                             }.orEmpty(),
+                            canScrollForward = scrollable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD },
+                            canScrollBackward = scrollable && node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD },
                         ),
                     )
                     emittedHere = true

@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.kora.core.KoraLog
@@ -207,7 +208,7 @@ class KoraAccessibilityService : AccessibilityService() {
     }
 
     /** Native semantic scroll (ACTION_SCROLL_UP/DOWN/LEFT/RIGHT -> FORWARD/BACKWARD) ported from iCode. */
-    fun semanticScroll(direction: String): Boolean {
+    fun semanticScroll(direction: String, targetBounds: android.graphics.Rect? = null): Boolean {
         val exact = when (direction.lowercase()) {
             "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
             "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
@@ -220,18 +221,30 @@ class KoraAccessibilityService : AccessibilityService() {
         } else {
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         }
-        fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        fun findScrollable(node: AccessibilityNodeInfo?, exactOnly: Boolean = false): AccessibilityNodeInfo? {
             if (node == null || !node.isVisibleToUser) return null
-            if (node.isScrollable) return node
-            for (i in 0 until node.childCount) {
-                findScrollable(node.getChild(i))?.let { return it }
+            val nodeBounds = android.graphics.Rect()
+            if (targetBounds != null) {
+                node.getBoundsInScreen(nodeBounds)
+                if (exactOnly && nodeBounds == targetBounds && node.isScrollable) return node
+                if (!android.graphics.Rect(targetBounds).contains(nodeBounds) && !nodeBounds.contains(targetBounds)) return null
             }
-            return null
+            var fallbackScrollable: AccessibilityNodeInfo? = null
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i)
+                val found = findScrollable(child, exactOnly)
+                if (found != null) return found
+                if (!exactOnly && fallbackScrollable == null && child?.isScrollable == true) fallbackScrollable = child
+            }
+            return if (exactOnly) null else fallbackScrollable ?: node.takeIf { it.isScrollable }
         }
         for (root in ScreenSnapshotBuilder.collectRoots(this)) {
-            val sc = findScrollable(root) ?: continue
+            val sc = (if (targetBounds != null) findScrollable(root, exactOnly = true) else null)
+                ?: findScrollable(root)
+                ?: continue
             val supportsExact = sc.actionList.any { it.id == exact }
-            if ((supportsExact && sc.performAction(exact)) || sc.performAction(fallback)) return true
+            val performed = (supportsExact && sc.performAction(exact)) || sc.performAction(fallback)
+            if (performed) return true
         }
         return false
     }
@@ -327,6 +340,8 @@ class KoraAccessibilityService : AccessibilityService() {
      */
     fun setTextOnFocused(text: String): Boolean {
         val target = findFocusedEditable() ?: return false
+        // Never automate typing into protected password/secure fields.
+        if (target.isPassword) return false
         runCatching { target.refresh() }
 
         val rawText = target.text?.toString().orEmpty()
@@ -377,6 +392,22 @@ class KoraAccessibilityService : AccessibilityService() {
         return applied
     }
 
+    fun isImeAcceptingText(): Boolean =
+        getSystemService(InputMethodManager::class.java)?.isAcceptingText == true
+
+    fun isFocusedFieldPassword(): Boolean = findFocusedEditable()?.isPassword == true
+
+    /** Physically taps the focused editor so the IME attaches (accessibility ACTION_CLICK alone does not show it). */
+    suspend fun showImeForFocusedField(): Boolean {
+        val target = findFocusedEditable() ?: return false
+        val rect = android.graphics.Rect()
+        target.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return false
+        val ok = tap(rect.centerX().toFloat(), rect.centerY().toFloat())
+        if (ok) delay(350L)
+        return ok
+    }
+
     /** Dispatches Enter/Search to the focused editor; falls back to shell keyevent 66 when the IME action is rejected. */
     suspend fun submitFocused(): Boolean {
         val target = findFocusedEditable()
@@ -384,6 +415,60 @@ class KoraAccessibilityService : AccessibilityService() {
             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         if (imeAccepted) return true
         return com.example.kora.core.ShizukuHelper.runCommand("input keyevent 66").isSuccess
+    }
+
+    fun clearFocusedText(): Boolean {
+        val target = findFocusedEditable() ?: return false
+        if (target.isPassword) return false
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        }
+        return target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun appendFocusedText(delta: String): Boolean {
+        val target = findFocusedEditable() ?: return false
+        if (target.isPassword) return false
+        runCatching { target.refresh() }
+        val rawText = target.text?.toString().orEmpty()
+        val hintText = target.hintText?.toString().orEmpty()
+        val isHintText = rawText.isNotEmpty() && (
+            rawText.equals(hintText, ignoreCase = true) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && target.isShowingHintText)
+            )
+        val existing = if (isHintText) "" else rawText
+        return setTextOnFocused(existing + delta)
+    }
+
+    fun performFocusedEditAction(action: String): Boolean {
+        val target = findFocusedEditable() ?: return false
+        if (target.isPassword && action in setOf("copy", "cut", "paste")) return false
+        return when (action) {
+            "select_all" -> {
+                val len = target.text?.length ?: 0
+                if (len <= 0) return false
+                val args = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                }
+                target.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+            }
+            "copy" -> target.performAction(AccessibilityNodeInfo.ACTION_COPY)
+            "cut" -> target.performAction(AccessibilityNodeInfo.ACTION_CUT)
+            "paste" -> target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            else -> false
+        }
+    }
+
+    fun hideSoftKeyboard(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val prev = softKeyboardController.showMode
+            val ok = softKeyboardController.setShowMode(SHOW_MODE_HIDDEN)
+            if (prev == SHOW_MODE_AUTO) softKeyboardController.setShowMode(SHOW_MODE_AUTO)
+            ok
+        } else {
+            false
+        }
     }
 
     private fun findFocusedEditable(): AccessibilityNodeInfo? {

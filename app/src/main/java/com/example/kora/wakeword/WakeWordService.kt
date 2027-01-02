@@ -84,6 +84,10 @@ class WakeWordService : Service() {
 
     private suspend fun listen() {
         while (scope.isActive && isEnabled(this)) {
+            if (VoiceCallSession.isCallActive()) {
+                delay(500L)
+                continue
+            }
             when (listenOnce()) {
                 ListenResult.PermissionDenied -> return
                 ListenResult.MicError -> {
@@ -91,6 +95,10 @@ class WakeWordService : Service() {
                     continue
                 }
                 ListenResult.Woke -> Unit
+            }
+            if (VoiceCallSession.isCallActive()) {
+                delay(500L)
+                continue
             }
             onWake()
             val becameActive = withTimeoutOrNull(CALL_START_WAIT_MS) {
@@ -104,6 +112,7 @@ class WakeWordService : Service() {
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
     private fun openRecorder(): AudioRecord? {
         val minBuffer = AudioRecord.getMinBufferSize(
             WakeWordDetector.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
@@ -121,6 +130,7 @@ class WakeWordService : Service() {
     }
 
     private suspend fun listenOnce(): ListenResult {
+        if (VoiceCallSession.isCallActive()) return ListenResult.MicError
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             KoraLog.warn("wake", "No RECORD_AUDIO permission")
             stopSelf()
@@ -146,6 +156,7 @@ class WakeWordService : Service() {
             var speechHangover = 0
             var warmupFrames = WARMUP_FRAMES
             while (scope.isActive) {
+                if (VoiceCallSession.isCallActive()) return ListenResult.MicError
                 val read = record.read(buffer, 0, buffer.size)
                 if (read == 0) {
                     if (++zeroReads >= MAX_ZERO_READS) return ListenResult.MicError
@@ -202,6 +213,7 @@ class WakeWordService : Service() {
     }
 
     private fun onWake() {
+        if (VoiceCallSession.isCallActive()) return
         wakeScreenIfOff()
         playWakeHaptic()
         com.example.kora.core.KoraSounds.play(this, com.example.kora.core.KoraCue.Wake)
@@ -217,6 +229,7 @@ class WakeWordService : Service() {
         if (!launched) showWakeNotification(intent)
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
     private fun playWakeHaptic() {
         runCatching {
             val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

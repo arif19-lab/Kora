@@ -265,6 +265,8 @@ object Decision2Client {
     }
 
     private val SUMMARY_MODELS = listOf("gemini-flash-lite-latest", "gemini-flash-latest")
+    // Step planning must do exact multi-digit arithmetic; the lite model mis-taps digits too often.
+    private val EXECUTOR_MODELS = listOf("gemini-flash-latest", "gemini-flash-lite-latest")
 
     /** One or two spoken-English sentences summarizing missed notifications, or null if unavailable. */
     suspend fun summarizeNotifications(
@@ -484,27 +486,36 @@ object Decision2Client {
         history: List<String>,
         decisionHint: String = "",
         allowCustomProvider: Boolean = true,
+        completedSteps: List<String> = emptyList(),
     ): String? = withContext(Dispatchers.IO) {
         val apiKey = KoraSettings(context).config.value.apiKey.trim()
         val prompt = buildString {
             appendLine("You are an Android UI executor. Return ONLY ONE compact JSON object for the next action.")
             appendLine("Allowed tools:")
             appendLine("""- {"tool":"open_app","name":"App"}""")
-            appendLine("""- {"tool":"press","number":"#8","expected_label":"Label","intent":"specific control context if repeated"}""")
+            appendLine("""- {"tool":"press","number":"#8","expected_label":"Label","intent":"specific control context if repeated","user_authorized":false}""")
+            appendLine("""- {"tool":"press","number":"#5","expected_label":"List row label","hold":true}""")
             appendLine("""- {"tool":"press_sequence","targets":["Clear","#10","#11"],"expected_labels":["Clear","1","2"]}""")
+            appendLine("""- {"tool":"press_type_submit","target":"Search box","text":"query"}""")
             appendLine("""- {"tool":"type_text","text":"query","submit":true}""")
             appendLine("""- {"tool":"scroll","direction":"down"}""")
+            appendLine("""- {"tool":"scroll","direction":"down","target":"#6","expected_label":"picker wheel"}""")
+            appendLine("""- {"tool":"scroll","direction":"down","steps":8,"target":"#6","expected_label":"picker wheel"}""")
+            appendLine("""- {"tool":"scroll","direction":"down","target":"#6","expected_label":"picker wheel","until":"22"}""")
+            appendLine("""- {"tool":"swipe","x1":"0.5","y1":"0.25","x2":"0.5","y2":"0.8","target":"#6","expected_label":"picker wheel"}""")
             appendLine("""- {"tool":"swipe","x1":"0.3","y1":"0.5","x2":"0.8","y2":"0.5"}""")
             appendLine("""- {"tool":"wait_for_element","label":"Open","timeout_seconds":45}""")
             appendLine("""- {"tool":"system_action","action":"back"}""")
-            appendLine("""- {"tool":"device_control","action":"volume_up"}""")
+            appendLine("""- {"tool":"device_control","action":"volume","value":"50"}""")
             appendLine("""- {"tool":"read_notifications"}""")
             appendLine("""- {"tool":"device_status"}""")
-            appendLine("""- {"tool":"app_details","name":"App"}""")
-            appendLine("""- {"tool":"done","summary":"short result","evidence":"exact visible result text"}""")
-            appendLine("Never call done unless the exact evidence string is present in the LIVE SCREEN. The executor checks it literally.")
-            appendLine("Rules: Trust ONLY the LIVE SCREEN below. After an action, inspect the returned screen; once the requested postcondition is visibly true, call done immediately. Never tap again just to verify, and never repeat a successful step. If an action has no visible effect, re-observe and re-plan instead of blindly retrying. For picker/wheel controls, target the child value element rather than the scrollable parent, and do not tap a value that is already selected. Use a visible label only when it identifies one control. If the same label appears more than once or in different controls/wheels, target the intended fresh #index and pass expected_label(s); never guess the first matching label. For volume/brightness/wifi/bluetooth/flashlight/DND use device_control directly instead of tapping Settings sliders. Clear harmless prompts (Continue, Next, Skip, Allow, Turn on notifications). Never make payments or delete user data.")
+            appendLine("""- {"tool":"app_details","app":"App"}""")
+            appendLine("""- {"tool":"done","summary":"short result","evidence":"15"}""")
+            appendLine("Never call done unless the exact evidence string is present in the LIVE SCREEN. The executor checks it literally; evidence must be a short visible label/value copied from the LIVE SCREEN, not a sentence explanation.")
+            appendLine("Rules: Trust ONLY the LIVE SCREEN below. After an action, inspect the returned screen; once the requested postcondition is visibly true, call done immediately. Never tap again just to verify, and never repeat a successful step. If an action has no visible effect, re-observe and re-plan instead of blindly retrying. For a known target value in a picker wheel, use scroll(direction=shortest direction, target=wheel #index, expected_label=current wheel label, until=target value) so one call stops at the exact value without burning one planner turn per step. For a known multi-step scroll or picker change without until, calculate the distance and direction from the visible current value to the requested value, then use one targeted scroll call with steps. Verify the exact requested value before committing. Never tap an already-selected value. If the user's goal explicitly asks to delete/remove the exact item being removed, add \"user_authorized\":true to that delete/remove action; do not add it for payments, messages, contacts, photos, files, accounts, uninstall, wipe/reset, or any action the goal does not explicitly request. Use a visible label only when it identifies one control. If the same label appears more than once or in different controls/wheels, target the intended fresh #index and pass expected_label(s); never guess the first same-text match. Every press_sequence #index target MUST have a matching expected_labels entry copied from the same LIVE SCREEN; omitted or mismatched labels are rejected. Indices shift when elements appear/disappear (e.g. after Clear), so after any action that changes the screen, re-read the new LIVE SCREEN before reusing indices; prefer unique visible labels when available. To delete/remove one item from a list, first long-press that item's row with press(hold:true) to reveal selection mode or a context menu, then use Delete/Remove; do not open the item and hunt through an edit page unless long-press reveals no delete action. If the app shows a delete confirmation dialog, confirm it only when the goal explicitly requested that deletion. For short deterministic tap workflows, put the entire ordered workflow in one press_sequence; do not split dependent taps into separate press calls. For volume/brightness/wifi/bluetooth/flashlight/DND use device_control directly instead of tapping Settings sliders. Clear ordinary permission/onboarding prompts (Continue, Next, Skip, Allow, While using the app, Turn on notifications) when needed for the requested task. Do not accept payment, purchase, transfer, device-admin/accessibility, or irreversible personal-data consent without explicit user confirmation. Never make payments; delete data only when the current goal explicitly requests that exact deletion and the safety policy allows it.")
             appendLine("Goal: $goal")
+            if (completedSteps.isNotEmpty()) appendLine("Completed actions: ${completedSteps.takeLast(20).joinToString(" | ")}")
+            if (completedSteps.isNotEmpty()) appendLine("Do not undo, repeat, or clear a completed action unless the user's goal explicitly requires it.")
             if (decisionHint.isNotBlank()) appendLine("Decision2 facts: $decisionHint")
             if (history.isNotEmpty()) appendLine("Recent steps: ${history.takeLast(20).joinToString(" | ")}")
             appendLine()
@@ -538,13 +549,13 @@ object Decision2Client {
                 })
             }
             putJsonObject("generationConfig") {
-                put("maxOutputTokens", 120)
+                put("maxOutputTokens", 512)
                 put("temperature", 0.0)
             }
         }.toString()
-        for (model in SUMMARY_MODELS) {
+        for (model in EXECUTOR_MODELS) {
             val started = System.currentTimeMillis()
-            val text = runCatching { generateText(apiKey, model, body) }.getOrNull()?.trim().orEmpty()
+            val text = runCatching { generateText(apiKey, model, body, maxChars = 1_600) }.getOrNull()?.trim().orEmpty()
             if (text.isNotEmpty()) {
                 lastExecutorProviderUsed = "Gemini/$model"
                 KoraLog.warn("decision2", "planNextStep OK ($model, ${System.currentTimeMillis() - started}ms)")
@@ -554,12 +565,12 @@ object Decision2Client {
         null
     }
 
-    private fun generateText(apiKey: String, model: String, jsonBody: String): String? {
+    private fun generateText(apiKey: String, model: String, jsonBody: String, maxChars: Int = 220): String? {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 2_500
-            readTimeout = 5_000
+            readTimeout = 8_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("x-goog-api-key", apiKey)
@@ -579,7 +590,7 @@ object Decision2Client {
             ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
             ?.joinToString(" ")
             .orEmpty()
-        return text.replace(Regex("\\s+"), " ").trim().trim('"').take(220).takeIf { it.isNotEmpty() }
+        return text.replace(Regex("\\s+"), " ").trim().trim('"').take(maxChars).takeIf { it.isNotEmpty() }
     }
 
     /**
