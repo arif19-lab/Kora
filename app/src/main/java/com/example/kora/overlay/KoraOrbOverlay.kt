@@ -106,7 +106,6 @@ object KoraOrbOverlay {
                 (if (callScreenActive) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0) or
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT,
             ).apply {
@@ -153,14 +152,19 @@ object KoraOrbOverlay {
         val p = orbParams ?: return
         val dp = v.resources.displayMetrics.density
         // Exact original pill center is y=24dp (top=8dp, bottom=40dp, width=108dp).
-        val targetW = if (tightIsland) (116f * dp).toInt() else (188f * dp).toInt()
-        val targetH = if (tightIsland) (40f * dp).toInt() else (188f * dp).toInt()
+        val isLandscape = v.resources.displayMetrics.widthPixels > v.resources.displayMetrics.heightPixels
+        val orbSizeDp = if (isLandscape) 112f else 188f
+        val targetW = if (tightIsland) (116f * dp).toInt() else (orbSizeDp * dp).toInt()
+        val targetH = if (tightIsland) (40f * dp).toInt() else (orbSizeDp * dp).toInt()
         val targetY = if (tightIsland) (4f * dp).toInt() else 0
-        if (p.width == targetW && p.height == targetH && p.y == targetY) return
-        p.width = targetW
-        p.height = targetH
-        p.y = targetY
-        runCatching { m.updateViewLayout(v, p) }
+        if (p.gravity != (Gravity.TOP or Gravity.CENTER_HORIZONTAL) || p.x != 0 || p.width != targetW || p.height != targetH || p.y != targetY) {
+            p.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            p.x = 0
+            p.width = targetW
+            p.height = targetH
+            p.y = targetY
+            runCatching { m.updateViewLayout(v, p) }
+        }
     }
 
     private fun setPassThroughInternal(passThrough: Boolean) {
