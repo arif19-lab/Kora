@@ -478,7 +478,7 @@ object ScreenSnapshotBuilder {
         }
     }
 
-    private fun positionTag(r: Rect, sw: Int, sh: Int): String {
+    internal fun positionTag(r: Rect, sw: Int, sh: Int): String {
         val xRatio = r.centerX().toFloat() / sw.coerceAtLeast(1)
         val yRatio = r.centerY().toFloat() / sh.coerceAtLeast(1)
         val v = when {

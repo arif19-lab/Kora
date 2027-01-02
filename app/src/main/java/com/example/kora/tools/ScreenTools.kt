@@ -191,6 +191,31 @@ object ScreenTools {
             service,
             snap.elements.maxOfOrNull { it.index } ?: 0,
         ).let { com.example.kora.accessibility.ScreenOcrFallback.supplement(snap.elements, it) }
+        // On games / Canvas / custom Flutter screens with almost no Accessibility nodes, run on-device
+        // edge-box contour detection and fuse boxes with OCR lines so the agent gets a real button map.
+        if (snap.elements.size <= 3) {
+            val (sw, sh) = KoraAccessibilityService.screenSize(service)
+            val bmp = ScreenshotCapture.captureRawBitmap(service)
+            if (bmp != null) {
+                try {
+                    val visual = com.example.kora.accessibility.VisualMapFallback.extract(
+                        bitmap = bmp,
+                        screenW = sw,
+                        screenH = sh,
+                        ocr = ocr,
+                        startIndex = snap.elements.maxOfOrNull { it.index } ?: 0,
+                    )
+                    if (visual.isNotEmpty()) {
+                        snap = snap.copy(elements = snap.elements + visual)
+                        runtime.storeLiveSnapshot(snap)
+                        source = if (ocr.isNotEmpty()) "visual_geometry+ocr" else "visual_geometry"
+                        return snap to source
+                    }
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+        }
         if (ocr.isNotEmpty()) {
             snap = snap.copy(elements = snap.elements + ocr)
             runtime.storeLiveSnapshot(snap)
