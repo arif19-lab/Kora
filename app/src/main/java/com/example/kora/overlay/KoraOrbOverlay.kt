@@ -82,7 +82,8 @@ object KoraOrbOverlay {
             val useA11yOverlay = a11y != null
             val manager = (a11y ?: app).getSystemService(WindowManager::class.java) ?: return@post
             val dp = app.resources.displayMetrics.density
-            val sizePx = (188f * dp).toInt()
+            val isLandscape = app.resources.displayMetrics.widthPixels > app.resources.displayMetrics.heightPixels
+            val sizePx = ((if (isLandscape) 108f else 188f) * dp).toInt()
             val view = OrbContainer(
                 context = app,
                 onTap = { openCallMode(app) },
@@ -352,9 +353,17 @@ object KoraOrbOverlay {
         init {
             clipChildren = false
             clipToPadding = false
+            val isLandscape = context.resources.displayMetrics.widthPixels > context.resources.displayMetrics.heightPixels
+            val actualOrbPx = if (isLandscape) (84f * dp).toInt() else orbPx
             addView(
                 orbTextureView,
-                LayoutParams(orbPx, orbPx, Gravity.CENTER),
+                LayoutParams(
+                    actualOrbPx,
+                    actualOrbPx,
+                    if (isLandscape) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else Gravity.CENTER,
+                ).apply {
+                    if (isLandscape) topMargin = (6f * dp).toInt()
+                },
             )
             addView(
                 islandView,
