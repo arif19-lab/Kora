@@ -73,7 +73,7 @@ class ToolRuntime {
         visualObservation = signature to nowMs
     }
 
-    fun consumeVisualObservation(nowMs: Long = SystemClock.uptimeMillis(), maxAgeMs: Long = 10_000L): String? {
+    fun consumeVisualObservation(nowMs: Long = SystemClock.uptimeMillis(), maxAgeMs: Long = 30_000L): String? {
         val observed = visualObservation
         visualObservation = null
         return observed?.first?.takeIf { nowMs >= observed.second && nowMs - observed.second <= maxAgeMs }

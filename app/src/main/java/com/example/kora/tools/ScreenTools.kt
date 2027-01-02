@@ -268,7 +268,9 @@ object ScreenTools {
 
         // Support tapping visual_btn / visual_icon / ocr_text elements from the latest VisualMapFallback observation
         // on games / Canvas / Flutter screens where the native Accessibility tree exposes <= 3 nodes.
-        if (el == null && beforeSnap.elements.size <= 3 && cachedSnap != null && cachedSnap.packageName == beforeSnap.packageName) {
+        if (el == null && beforeSnap.elements.size <= 3 && cachedSnap != null &&
+            (cachedSnap.packageName == beforeSnap.packageName || beforeSnap.packageName == "unknown")
+        ) {
             val visualPool = cachedSnap.elements.filter {
                 it.role == "visual_btn" || it.role == "visual_icon" || it.role == "ocr_text"
             }
